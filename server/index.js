@@ -4,333 +4,336 @@ const path = require('path');
 const { Server } = require('socket.io');
 const { v4: uuidv4 } = require('uuid');
 
-const app = express();
-app.use(express.static(path.join(__dirname, '..', 'client', 'build')));
-const server = http.createServer(app);
-const io = new Server(server, {
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
-  }
-});
-
-// Store game rooms
-const rooms = {};
-
-// Calculate roles based on player count
-function calculateRoles(playerCount) {
+function dealRoles(players) {
+  const count = players.length;
   let mafiaCount = 1;
-  let godCount = 1;
+  if (count > 30) mafiaCount = Math.floor(count / 10);
+  else if (count > 20) mafiaCount = 3;
+  else if (count >= 10) mafiaCount = 2;
 
-  if (playerCount >= 10 && playerCount <= 20) {
-    mafiaCount = 2;
-  } else if (playerCount > 20 && playerCount <= 30) {
-    mafiaCount = 3;
-  } else if (playerCount > 30) {
-    mafiaCount = Math.floor(playerCount / 10);
-  }
-
-  const villagerCount = playerCount - mafiaCount - godCount;
-  return { mafiaCount, godCount, villagerCount };
-}
-
-// Shuffle array and assign roles
-function assignRoles(players) {
-  const { mafiaCount, godCount, villagerCount } = calculateRoles(players.length);
-  
-  const roles = [];
-  for (let i = 0; i < mafiaCount; i++) roles.push('mafia');
-  for (let i = 0; i < godCount; i++) roles.push('god');
-  for (let i = 0; i < villagerCount; i++) roles.push('villager');
-  
-  // Shuffle roles
+  const roles = [
+    ...Array(mafiaCount).fill('mafia'),
+    'god',
+    ...Array(count - mafiaCount - 1).fill('villager')
+  ];
   for (let i = roles.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [roles[i], roles[j]] = [roles[j], roles[i]];
   }
-  
-  // Assign roles to players
-  return players.map((player, index) => ({
-    ...player,
-    role: roles[index],
-    isAlive: true
-  }));
+  players.forEach((player, i) => { player.role = roles[i]; });
 }
 
-io.on('connection', (socket) => {
-  console.log('User connected:', socket.id);
+function eligibleTargets(room, player) {
+  if (!player.isAlive || !player.socketId) return [];
+  const alive = room.players.filter(candidate => candidate.isAlive);
+  if (room.phase === 'voting') return alive.map(candidate => candidate.id);
+  if (room.phase === 'night' && player.role === 'mafia') {
+    return alive.filter(candidate => candidate.role !== 'mafia').map(candidate => candidate.id);
+  }
+  return [];
+}
 
-  // Create a new room
-  socket.on('createRoom', (playerName) => {
-    const roomId = uuidv4().slice(0, 6).toUpperCase();
-    rooms[roomId] = {
-      id: roomId,
-      players: [{
-        id: socket.id,
-        name: playerName,
-        isAdmin: true,
-        role: null,
-        isAlive: true
-      }],
-      gamePhase: 'waiting', // waiting, night, voting, results, gameover
-      votes: {},
-      mafiaTarget: null,
-      round: 0,
-      timer: null,
-      timerEnd: null
+function tallyVotes(votes) {
+  const counts = {};
+  for (const id of votes.values()) counts[id] = (counts[id] || 0) + 1;
+  return counts;
+}
+
+function identity(player) {
+  return { id: player.id, name: player.name };
+}
+
+function normalizeRoomId(value) {
+  return typeof value === 'string' ? value.trim().toUpperCase() : '';
+}
+
+function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 30000 } = {}) {
+  const app = express();
+  app.use(express.static(path.join(__dirname, '..', 'client', 'build')));
+  const server = http.createServer(app);
+  const io = new Server(server, { cors: { origin: '*', methods: ['GET', 'POST'] } });
+  const rooms = new Map();
+
+  function broadcast(room) {
+    const players = room.players.map(player => ({
+      ...identity(player),
+      connected: Boolean(player.socketId),
+      isAlive: player.isAlive,
+      ...(room.phase === 'gameover' ? { role: player.role } : {})
+    }));
+    const shared = {
+      roomId: room.id, hostId: room.hostId, phase: room.phase, round: room.round,
+      players, deadline: room.deadline, killedPlayer: room.killedPlayer,
+      winner: room.winner, result: room.result, voteCounts: tallyVotes(room.votes)
     };
-    
-    socket.join(roomId);
-    socket.emit('roomCreated', { roomId, players: rooms[roomId].players });
-    io.to(roomId).emit('playerJoined', rooms[roomId].players);
-  });
-
-  // Join an existing room
-  socket.on('joinRoom', ({ roomId, playerName }) => {
-    const room = rooms[roomId];
-    
-    if (!room) {
-      socket.emit('error', 'Room not found');
-      return;
-    }
-    
-    if (room.gamePhase !== 'waiting') {
-      socket.emit('error', 'Game already in progress');
-      return;
-    }
-    
-    const newPlayer = {
-      id: socket.id,
-      name: playerName,
-      isAdmin: false,
-      role: null,
-      isAlive: true
-    };
-    
-    room.players.push(newPlayer);
-    socket.join(roomId);
-    
-    io.to(roomId).emit('playerJoined', room.players);
-  });
-
-  // Start the game
-  socket.on('startGame', (roomId) => {
-    const room = rooms[roomId];
-    
-    if (!room || room.gamePhase !== 'waiting') {
-      return;
-    }
-    
-    // Assign roles
-    room.players = assignRoles(room.players);
-    room.gamePhase = 'night';
-    room.round = 1;
-    
-    // Send role information to each player
-    room.players.forEach(player => {
-      const mafiaPlayers = room.players.filter(p => p.role === 'mafia');
-      const godPlayers = room.players.filter(p => p.role === 'god');
-      
-      io.to(player.id).emit('gameStarted', {
-        role: player.role,
-        mafiaPlayers: player.role === 'god' ? mafiaPlayers : [],
-        godPlayers: player.role === 'mafia' ? godPlayers : [],
-        allPlayers: room.players.map(p => ({ id: p.id, name: p.name, isAlive: p.isAlive }))
+    for (const viewer of room.players) {
+      if (!viewer.socketId) continue;
+      io.to(viewer.socketId).emit('state', {
+        ...shared,
+        playerId: viewer.id,
+        role: viewer.role,
+        mafiaPlayers: viewer.role === 'god' ? room.players.filter(p => p.role === 'mafia').map(identity) : [],
+        eligibleTargets: eligibleTargets(room, viewer),
+        myVote: room.votes.get(viewer.id) || null
       });
-    });
-    
-    io.to(roomId).emit('gamePhaseChanged', { phase: 'night', round: room.round });
-  });
-
-  // Mafia selects target to kill
-  socket.on('mafiaKill', ({ roomId, targetId }) => {
-    const room = rooms[roomId];
-    
-    if (!room || room.gamePhase !== 'night') {
-      return;
-    }
-    
-    const player = room.players.find(p => p.id === socket.id);
-    if (player.role !== 'mafia') {
-      return;
-    }
-    
-    room.mafiaTarget = targetId;
-    
-    // Check if all mafia have voted (simplified - first mafia to vote decides)
-    // Start voting phase after mafia kill
-    setTimeout(() => {
-      if (room.mafiaTarget) {
-        const target = room.players.find(p => p.id === room.mafiaTarget);
-        if (target) {
-          target.isAlive = false;
-        }
-      }
-      
-      room.gamePhase = 'voting';
-      room.votes = {};
-      room.timerEnd = Date.now() + 90000; // 90 seconds
-      
-      io.to(roomId).emit('gamePhaseChanged', { 
-        phase: 'voting', 
-        round: room.round,
-        timerEnd: room.timerEnd,
-        killedPlayer: room.mafiaTarget ? room.players.find(p => p.id === room.mafiaTarget) : null
-      });
-      
-      // Auto-end voting after 90 seconds
-      room.timer = setTimeout(() => {
-        endVoting(roomId);
-      }, 90000);
-      
-    }, 3000); // 3 second delay for dramatic effect
-  });
-
-  // Player votes during voting phase
-  socket.on('vote', ({ roomId, targetId }) => {
-    const room = rooms[roomId];
-    
-    if (!room || room.gamePhase !== 'voting') {
-      return;
-    }
-    
-    const player = room.players.find(p => p.id === socket.id);
-    if (!player || !player.isAlive) {
-      return;
-    }
-    
-    room.votes[socket.id] = targetId;
-    
-    io.to(roomId).emit('voteCast', {
-      voterId: socket.id,
-      targetId: targetId,
-      votes: room.votes
-    });
-    
-    // Check if all alive players have voted
-    const alivePlayers = room.players.filter(p => p.isAlive);
-    if (Object.keys(room.votes).length === alivePlayers.length) {
-      clearTimeout(room.timer);
-      endVoting(roomId);
-    }
-  });
-
-  // End voting and calculate results
-  function endVoting(roomId) {
-    const room = rooms[roomId];
-    if (!room) return;
-    
-    // Count votes
-    const voteCounts = {};
-    Object.values(room.votes).forEach(targetId => {
-      voteCounts[targetId] = (voteCounts[targetId] || 0) + 1;
-    });
-    
-    // Find player with max votes
-    let maxVotes = 0;
-    let eliminatedId = null;
-    
-    Object.entries(voteCounts).forEach(([targetId, count]) => {
-      if (count > maxVotes) {
-        maxVotes = count;
-        eliminatedId = targetId;
-      }
-    });
-    
-    let eliminatedPlayer = null;
-    let gameOver = false;
-    let winner = null;
-    
-    if (eliminatedId) {
-      eliminatedPlayer = room.players.find(p => p.id === eliminatedId);
-      if (eliminatedPlayer) {
-        eliminatedPlayer.isAlive = false;
-        
-        // Check if mafia was eliminated
-        if (eliminatedPlayer.role === 'mafia') {
-          gameOver = true;
-          winner = 'villagers';
-        }
-      }
-    }
-    
-    // Check if mafia won (mafia count >= villager count)
-    const aliveMafia = room.players.filter(p => p.isAlive && p.role === 'mafia').length;
-    const aliveVillagers = room.players.filter(p => p.isAlive && p.role !== 'mafia').length;
-    
-    if (!gameOver && aliveMafia >= aliveVillagers) {
-      gameOver = true;
-      winner = 'mafia';
-    }
-    
-    if (gameOver) {
-      room.gamePhase = 'gameover';
-      
-      // Reveal all roles
-      room.players.forEach(player => {
-        io.to(player.id).emit('gameOver', {
-          winner,
-          allPlayers: room.players,
-          yourRole: player.role
-        });
-      });
-      
-      io.to(roomId).emit('gamePhaseChanged', { phase: 'gameover', winner });
-    } else {
-      room.gamePhase = 'results';
-      
-      io.to(roomId).emit('votingResult', {
-        eliminatedPlayer,
-        voteCounts,
-        alivePlayers: room.players.filter(p => p.isAlive)
-      });
-      
-      // Start next round after delay
-      setTimeout(() => {
-        if (rooms[roomId]) {
-          room.gamePhase = 'night';
-          room.round++;
-          room.mafiaTarget = null;
-          room.votes = {};
-          
-          room.players.forEach(player => {
-            if (player.isAlive) {
-              io.to(player.id).emit('newRound', {
-                round: room.round,
-                allPlayers: room.players.map(p => ({ id: p.id, name: p.name, isAlive: p.isAlive }))
-              });
-            }
-          });
-          
-          io.to(roomId).emit('gamePhaseChanged', { phase: 'night', round: room.round });
-        }
-      }, 5000);
     }
   }
 
-  // Player disconnects
-  socket.on('disconnect', () => {
-    console.log('User disconnected:', socket.id);
-    
-    // Remove player from all rooms
-    Object.keys(rooms).forEach(roomId => {
-      const room = rooms[roomId];
-      const playerIndex = room.players.findIndex(p => p.id === socket.id);
-      
-      if (playerIndex !== -1) {
-        room.players.splice(playerIndex, 1);
-        
-        if (room.players.length === 0) {
-          delete rooms[roomId];
-        } else {
-          io.to(roomId).emit('playerLeft', room.players);
-        }
+  function setPhase(room, phase, delay, onTimeout) {
+    clearTimeout(room.timer);
+    room.phase = phase;
+    room.timer = null;
+    room.deadline = null;
+    if (onTimeout) {
+      room.deadline = Date.now() + delay;
+      room.timer = setTimeout(() => {
+        room.timer = null;
+        onTimeout(room);
+      }, delay);
+      room.timer.unref();
+    }
+  }
+
+  function nextNight(room) {
+    room.round++;
+    room.votes.clear();
+    room.killedPlayer = null;
+    room.result = null;
+    setPhase(room, 'night');
+    broadcast(room);
+  }
+
+  function finishIfWon(room) {
+    if (!['night', 'voting', 'results'].includes(room.phase)) return false;
+    if (!room.players.some(p => p.socketId)) return false;
+    const alive = room.players.filter(p => p.isAlive);
+    const mafia = alive.filter(p => p.role === 'mafia').length;
+    if (mafia === 0) room.winner = 'villagers';
+    else if (mafia >= alive.length - mafia) room.winner = 'mafia';
+    else return false;
+    setPhase(room, 'gameover');
+    return true;
+  }
+
+  function finishVoting(room) {
+    if (room.phase !== 'voting') return;
+    // If every seat is reconnecting, the first returning player resumes resolution.
+    if (!room.players.some(p => p.socketId)) return;
+    const entries = Object.entries(tallyVotes(room.votes));
+    const highest = Math.max(0, ...entries.map(([, count]) => count));
+    const leaders = entries.filter(([, count]) => count === highest);
+    if (leaders.length === 1) {
+      const eliminated = room.players.find(p => p.id === leaders[0][0]);
+      eliminated.isAlive = false;
+      room.result = { outcome: 'eliminated', player: { ...identity(eliminated), role: eliminated.role } };
+    } else {
+      room.result = { outcome: entries.length ? 'tie' : 'noVotes', player: null };
+    }
+    if (!finishIfWon(room)) setPhase(room, 'results', resultsMs, nextNight);
+    broadcast(room);
+  }
+
+  function voteComplete(room) {
+    return room.phase === 'voting' && (
+      Date.now() >= room.deadline || room.players.every(p => !p.isAlive || room.votes.has(p.id))
+    );
+  }
+
+  function chooseHost(room) {
+    if (!room.players.some(p => p.id === room.hostId && p.socketId)) {
+      room.hostId = room.players.find(p => p.socketId)?.id || null;
+    }
+  }
+
+  function expireSeat(room, player) {
+    player.reconnectTimer = null;
+    player.token = null;
+    player.isAlive = false;
+    if (room.phase === 'waiting') room.players = room.players.filter(p => p !== player);
+    if (!room.players.some(p => p.token)) {
+      clearTimeout(room.timer);
+      rooms.delete(room.id);
+      return;
+    }
+    // A forfeited seat can no longer cast or receive a ballot.
+    room.votes.delete(player.id);
+    for (const [voter, target] of room.votes) {
+      if (target === player.id) room.votes.delete(voter);
+    }
+    if (!finishIfWon(room) && voteComplete(room)) finishVoting(room);
+    else broadcast(room);
+  }
+
+  function attach(socket, room, player) {
+    const previous = io.sockets.sockets.get(player.socketId);
+    if (previous && previous !== socket) {
+      previous.data.seat = null;
+      previous.emit('sessionExpired', 'Your seat is now open in another tab.');
+    }
+    clearTimeout(player.reconnectTimer);
+    player.reconnectTimer = null;
+    player.socketId = socket.id;
+    socket.data.seat = { room, player };
+    chooseHost(room);
+    socket.emit('session', { roomId: room.id, token: player.token });
+    if (!finishIfWon(room) && voteComplete(room)) finishVoting(room);
+    else broadcast(room);
+  }
+
+  function addSeat(socket, room, name) {
+    const player = {
+      id: uuidv4(), name, token: uuidv4(), role: null, isAlive: true,
+      socketId: null, reconnectTimer: null
+    };
+    room.players.push(player);
+    attach(socket, room, player);
+  }
+
+  function beginGame(room, connected) {
+    for (const player of room.players) clearTimeout(player.reconnectTimer);
+    room.players = connected;
+    for (const player of connected) {
+      player.isAlive = true;
+      player.role = null;
+    }
+    room.winner = null;
+    room.round = 0;
+    room.killedPlayer = null;
+    room.result = null;
+    room.votes.clear();
+    if (connected.length < 3) {
+      setPhase(room, 'waiting');
+      broadcast(room);
+    } else {
+      dealRoles(connected);
+      nextNight(room);
+    }
+  }
+
+  io.on('connection', socket => {
+    const error = message => socket.emit('roomError', message);
+
+    function checkedName(value) {
+      if (socket.data.seat) {
+        error('You already have a seat in a room.');
+        return null;
       }
+      const name = typeof value === 'string' ? value.trim() : '';
+      if (!name || name.length > 40) {
+        error('Enter a player name of 1 to 40 characters.');
+        return null;
+      }
+      return name;
+    }
+
+    function currentSeat(requestedId) {
+      const seat = socket.data.seat;
+      if (!seat || seat.room.id !== normalizeRoomId(requestedId)) {
+        error('Join the room first.');
+        return null;
+      }
+      return seat;
+    }
+
+    socket.on('createRoom', value => {
+      const name = checkedName(value);
+      if (!name) return;
+      let id;
+      do { id = uuidv4().slice(0, 6).toUpperCase(); } while (rooms.has(id));
+      const room = {
+        id, players: [], hostId: null, phase: 'waiting', round: 0, votes: new Map(),
+        killedPlayer: null, result: null, winner: null, timer: null, deadline: null
+      };
+      rooms.set(id, room);
+      addSeat(socket, room, name);
+    });
+
+    socket.on('joinRoom', data => {
+      const name = checkedName(data?.playerName);
+      if (!name) return;
+      const room = rooms.get(normalizeRoomId(data?.roomId));
+      if (!room) return error('Room not found.');
+      if (room.phase !== 'waiting') return error('This room is no longer in the lobby.');
+      addSeat(socket, room, name);
+    });
+
+    socket.on('resumeRoom', data => {
+      const room = rooms.get(normalizeRoomId(data?.roomId));
+      const player = typeof data?.token === 'string' && room?.players.find(p => p.token === data.token);
+      if (!player) return socket.emit('sessionExpired', 'Your seat has expired. Create or join a room.');
+      if (socket.data.seat && socket.data.seat.player !== player) return error('You already have a seat.');
+      attach(socket, room, player);
+    });
+
+    function start(roomId, phase) {
+      const seat = currentSeat(roomId);
+      if (!seat) return;
+      const { room, player } = seat;
+      if (room.hostId !== player.id) return error('Only the host can start a game.');
+      if (room.phase !== phase) return error('A new game cannot start in this phase.');
+      const connected = room.players.filter(p => p.socketId);
+      if (phase === 'waiting' && connected.length < 3) return error('At least three connected players are required.');
+      beginGame(room, connected);
+    }
+    socket.on('startGame', roomId => start(roomId, 'waiting'));
+
+    socket.on('mafiaKill', data => {
+      const seat = currentSeat(data?.roomId);
+      if (!seat) return;
+      const { room, player } = seat;
+      if (room.phase !== 'night' || !eligibleTargets(room, player).includes(data.targetId)) {
+        return error('That night action is unavailable.');
+      }
+      const victim = room.players.find(p => p.id === data.targetId);
+      victim.isAlive = false;
+      room.killedPlayer = identity(victim);
+      if (!finishIfWon(room)) setPhase(room, 'voting', voteMs, finishVoting);
+      broadcast(room);
+    });
+
+    socket.on('vote', data => {
+      const seat = currentSeat(data?.roomId);
+      if (!seat) return;
+      const { room, player } = seat;
+      if (room.phase !== 'voting' || !eligibleTargets(room, player).includes(data.targetId)) {
+        return error('That ballot is unavailable.');
+      }
+      if (Date.now() >= room.deadline) {
+        finishVoting(room);
+        return;
+      }
+      room.votes.set(player.id, data.targetId);
+      if (voteComplete(room)) finishVoting(room);
+      else broadcast(room);
+    });
+
+    socket.on('disconnect', () => {
+      const seat = socket.data.seat;
+      if (!seat) return;
+      const { room, player } = seat;
+      player.socketId = null;
+      socket.data.seat = null;
+      chooseHost(room);
+      player.reconnectTimer = setTimeout(() => expireSeat(room, player), reconnectMs);
+      player.reconnectTimer.unref();
+      broadcast(room);
     });
   });
-});
 
-const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+  server.on('close', () => {
+    for (const room of rooms.values()) {
+      clearTimeout(room.timer);
+      for (const player of room.players) clearTimeout(player.reconnectTimer);
+    }
+    rooms.clear();
+  });
+  return { server, io };
+}
+
+if (require.main === module) {
+  const port = process.env.PORT || 3001;
+  const { server } = createGameServer();
+  server.listen(port, () => console.log('Server running on port ' + port));
+}
+
+module.exports = { createGameServer };
