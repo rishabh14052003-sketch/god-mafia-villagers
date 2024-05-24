@@ -100,3 +100,19 @@ test('an invite prefills the code and a refresh resumes the saved seat', () => {
   const refreshed = mount();
   expect(refreshed.emit).toHaveBeenCalledWith('resumeRoom', session);
 });
+
+test('an eliminated player receives phase updates without action buttons', () => {
+  const socket = mount();
+  const spectator = {
+    ...lobby, phase: 'voting', role: 'villager', round: 1,
+    players: players.map(player => ({ ...player, isAlive: player.id !== 'guest' })),
+    deadline: Date.now() + 90000,
+  };
+  act(() => socket.receive('state', spectator));
+  expect(container.textContent.toLowerCase()).toContain('spectat');
+  expect(button('Ada')).toBeUndefined();
+  act(() => socket.receive('state', {
+    ...spectator, phase: 'results', result: { outcome: 'tie', player: null }, deadline: null,
+  }));
+  expect(container.textContent.toLowerCase()).toMatch(/tie/);
+});

@@ -132,6 +132,7 @@ function Round({ state, enabled, send }) {
         <h1>Round {state.round}</h1>
         <p className="role-display">Your role: {roleNames[role]}</p>
       </header>
+      {!alive && <p className="spectator" role="status"><strong>Spectating</strong> · You were eliminated. Follow the rest of the game here.</p>}
       <section className={'phase-content ' + phase}>
         <h2 aria-live="polite">{{ night: 'Night', voting: 'Voting', results: 'Voting results' }[phase]}</h2>
         {night && alive && role === 'god' && (
@@ -162,6 +163,11 @@ function Round({ state, enabled, send }) {
             ))}
           </div>
         </>}
+        {phase === 'voting' && !alive && (
+          <ul className="spectator-votes">{players.filter(player => player.isAlive).map(player =>
+            <li key={player.id}>{player.name} · {voteCounts[player.id] || 0} votes</li>
+          )}</ul>
+        )}
         {phase === 'results' && <>
           <Result result={state.result} />
           <p className="waiting">The next round starts shortly.</p>
