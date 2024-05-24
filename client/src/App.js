@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import useRoomConnection from './useRoomConnection';
 import './App.css';
 
@@ -52,6 +52,35 @@ function Home({ invitedRoom, enabled, send }) {
         </ul>
       </section>
     </>
+  );
+}
+
+function Invite({ roomId }) {
+  const [feedback, setFeedback] = useState('');
+  const field = useRef(null);
+  const invite = new URL(window.location.pathname, window.location.origin);
+  invite.searchParams.set('room', roomId);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(invite.href);
+      setFeedback('Invite link copied.');
+    } catch {
+      // LAN HTTP origins often have no Clipboard API.
+      field.current?.focus();
+      field.current?.select();
+      setFeedback('Select and copy the invite link above.');
+    }
+  }
+
+  return (
+    <div className="invite">
+      <label htmlFor="invite-link">Invite link</label>
+      <input ref={field} id="invite-link" className="input" readOnly value={invite.href}
+        onFocus={event => event.target.select()} />
+      <button className="button secondary" onClick={copy}>Copy invite link</button>
+      <span role="status">{feedback}</span>
+    </div>
   );
 }
 
@@ -151,6 +180,7 @@ function Room({ state, enabled, send }) {
       {phase === 'waiting' && <>
         <h1 className="title">Game Lobby</h1>
         <p className="room-info">Room code <strong>{roomId}</strong></p>
+        <Invite roomId={roomId} />
         {host && <button className="button primary" disabled={!enabled || !enoughPlayers}
           onClick={() => send('startGame', roomId)}>Start Game</button>}
         <p className="waiting" role="status">{!enoughPlayers ? 'At least 3 connected players are needed.'
@@ -171,7 +201,9 @@ function Room({ state, enabled, send }) {
 }
 
 export default function App() {
-  const { state, status, error, entering, send } = useRoomConnection('');
+  const [invitedRoom] = useState(() =>
+    (new URLSearchParams(window.location.search).get('room') || '').trim().toUpperCase());
+  const { state, status, error, entering, send } = useRoomConnection(invitedRoom);
   const ready = status === 'ready';
   const connectionMessages = {
     connecting: 'Connecting to the game server…',
@@ -185,7 +217,7 @@ export default function App() {
         {!ready && <p className="connection-status" role="status">{connectionMessages[status]}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {state ? <Room state={state} enabled={ready} send={send} />
-          : <Home invitedRoom="" enabled={ready && !entering} send={send} />}
+          : <Home invitedRoom={invitedRoom} enabled={ready && !entering} send={send} />}
       </div>
     </main>
   );

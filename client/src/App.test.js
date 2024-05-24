@@ -88,3 +88,15 @@ test('a guest can open Join, enter a code, and reach the lobby without host cont
   expect(container.textContent).toContain('Game Lobby');
   expect(button('Start Game')).toBeUndefined();
 });
+
+test('an invite prefills the code and a refresh resumes the saved seat', () => {
+  window.history.replaceState(null, '', '/?room=ABC123');
+  const socket = mount();
+  expect(input('Room code').value).toBe('ABC123');
+  const session = { roomId: 'ABC123', token: 'test-seat' };
+  act(() => socket.receive('session', session));
+  act(() => root.unmount());
+  root = createRoot(container);
+  const refreshed = mount();
+  expect(refreshed.emit).toHaveBeenCalledWith('resumeRoom', session);
+});
