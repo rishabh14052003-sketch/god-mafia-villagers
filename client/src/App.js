@@ -199,6 +199,9 @@ function Room({ state, enabled, send }) {
           {state.killedPlayer && <p>{state.killedPlayer.name} was killed last night.</p>}
           <Result result={state.result} />
         </section>
+        {host ? <button className="button primary" disabled={!enabled}
+          onClick={() => send('rematch', roomId)}>{enoughPlayers ? 'Rematch' : 'Reopen lobby'}</button>
+          : <p className="waiting">Waiting for the host to start the next game.</p>}
       </>}
       {phase !== 'waiting' && phase !== 'gameover' && <Round state={state} enabled={enabled} send={send} />}
       <Roster state={state} />

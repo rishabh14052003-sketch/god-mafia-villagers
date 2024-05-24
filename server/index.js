@@ -276,6 +276,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       beginGame(room, connected);
     }
     socket.on('startGame', roomId => start(roomId, 'waiting'));
+    socket.on('rematch', roomId => start(roomId, 'gameover'));
 
     socket.on('mafiaKill', data => {
       const seat = currentSeat(data?.roomId);
