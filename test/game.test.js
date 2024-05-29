@@ -1,0 +1,118 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter, once } = require('node:events');
+const { createRequire } = require('node:module');
+const { resolve } = require('node:path');
+const { createGameServer } = require('../server');
+const clientRequire = createRequire(resolve(__dirname, '../client/package.json'));
+const { io: connect } = clientRequire('socket.io-client');
+
+// Wait for server snapshots, including ones that arrived before the assertion.
+function waitFor(seat, event, matches = () => true) {
+  if (seat[event] && matches(seat[event])) return Promise.resolve(seat[event]);
+  return new Promise((resolveValue, reject) => {
+    const finish = (value) => {
+      if (!matches(value)) return;
+      clearTimeout(timeout);
+      seat.events.off(event, finish);
+      resolveValue(value);
+    };
+    const timeout = setTimeout(() => {
+      seat.events.off(event, finish);
+      reject(new Error(`Timed out waiting for ${event} (phase: ${seat.state?.phase})`));
+    }, 5000);
+    seat.events.on(event, finish);
+  });
+}
+
+async function setup(t, options) {
+  const { server, io } = createGameServer({ voteMs: 30000, resultsMs: 5000, ...options });
+  const seats = [];
+  t.after(async () => {
+    seats.forEach(seat => seat.socket.disconnect());
+    await new Promise(done => io.close(done));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  async function open() {
+    const socket = connect(url, { autoConnect: false, reconnection: false, transports: ['websocket'] });
+    const seat = { socket, events: new EventEmitter() };
+    for (const event of ['session', 'state', 'sessionExpired', 'roomError']) {
+      socket.on(event, value => {
+        seat[event] = value;
+        seat.events.emit(event, value);
+      });
+    }
+    seats.push(seat);
+    const connected = once(socket, 'connect', { signal: AbortSignal.timeout(5000) });
+    socket.connect();
+    await connected;
+    return seat;
+  }
+
+  async function lobby(size) {
+    const host = await open();
+    host.socket.emit('createRoom', 'Host');
+    const { roomId } = await waitFor(host, 'session');
+    const players = [host];
+    for (let n = 1; n < size; n++) {
+      const guest = await open();
+      guest.socket.emit('joinRoom', { roomId, playerName: `Player ${n}` });
+      await waitFor(guest, 'session');
+      players.push(guest);
+    }
+    await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.players.length === size)));
+    return players;
+  }
+  return { lobby, open };
+}
+
+async function start(players) {
+  players[0].socket.emit('startGame', players[0].session.roomId);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'night')));
+}
+
+function pick(seat, action, targetId) {
+  seat.socket.emit(action, { roomId: seat.session.roomId, targetId });
+}
+
+function isAlive(seat) {
+  return seat.state.players.find(p => p.id === seat.state.playerId).isAlive;
+}
+
+test('the host needs three players to start and guests cannot start the game', async t => {
+  const { lobby, open } = await setup(t);
+  const [host, guest] = await lobby(2);
+  const { roomId } = host.session;
+  host.socket.emit('startGame', roomId);
+  await waitFor(host, 'roomError');
+  assert.equal(host.state.phase, 'waiting');
+  const third = await open();
+  third.socket.emit('joinRoom', { roomId, playerName: 'Third player' });
+  await waitFor(guest, 'state', s => s.players.length === 3);
+  guest.socket.emit('startGame', roomId);
+  await waitFor(guest, 'roomError');
+  assert.equal(guest.state.phase, 'waiting');
+  await start([host, guest, third]);
+});
+
+test('parity after a night action ends the game; host rematch deals to the same seats', async t => {
+  const { lobby } = await setup(t);
+  const players = await lobby(3);
+  const host = players[0];
+  await start(players);
+  const mafia = players.find(p => p.state.role === 'mafia');
+  pick(mafia, 'mafiaKill', mafia.state.eligibleTargets[0]);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'gameover')));
+  const ids = host.state.players.map(p => p.id).sort();
+  assert.equal(host.state.winner, 'mafia');
+  assert.deepEqual(host.state.players.map(p => p.role).sort(), ['god', 'mafia', 'villager']);
+  host.socket.emit('rematch', host.session.roomId);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'night')));
+  assert.equal(host.state.round, 1);
+  assert.deepEqual(host.state.players.map(p => p.id).sort(), ids);
+  assert.ok(host.state.players.every(p => p.isAlive));
+  assert.equal(host.state.winner, null);
+});
