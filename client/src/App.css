@@ -89,10 +89,10 @@ body {
 
 .button.primary {
   background: linear-gradient(45deg, #f093fb, #f5576c);
-  color: #fff;
+  color: #241327;
 }
 
-.button.primary:hover {
+.button.primary:hover:enabled {
   transform: translateY(-2px);
   box-shadow: 0 5px 20px rgba(245, 87, 108, 0.4);
 }
@@ -117,7 +117,7 @@ body {
 .tab.active {
   background: linear-gradient(45deg, #f093fb, #f5576c);
   border-color: transparent;
-  color: #fff;
+  color: #241327;
 }
 
 .error {
@@ -126,7 +126,7 @@ body {
   border-radius: 10px;
   padding: 15px;
   text-align: center;
-  color: #ef4444;
+  color: #ffcacb;
   margin-bottom: 20px;
 }
 
@@ -137,9 +137,10 @@ body {
   border-radius: 10px;
 }
 
-.rules h3 {
+.rules h2, .players-list h2 {
   margin-bottom: 15px;
-  color: #f5576c;
+  color: #ffc4cf;
+  font-size: 1.3rem;
 }
 
 .rules ul {
@@ -308,7 +309,7 @@ body {
   transition: all 0.3s;
 }
 
-.player-button:hover {
+.player-button:hover:enabled {
   transform: translateY(-2px);
   background: rgba(255, 255, 255, 0.2);
 }
@@ -400,6 +401,68 @@ body {
 .result h2 {
   font-size: 2rem;
   margin-bottom: 10px;
+}
+
+.invite {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 20px;
+}
+
+.invite .input {
+  min-width: 0;
+  width: 100%;
+}
+
+.form label {
+  margin-bottom: -8px;
+}
+
+.button.secondary {
+  background: #354866;
+  color: #fff;
+}
+
+.spectator, .connection-status {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: #263951;
+  border-left: 3px solid #e7bbfa;
+}
+
+.badges {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.player-card {
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.spectator-votes, .players-list ul {
+  list-style: none;
+}
+
+.vote[aria-pressed="true"] {
+  background: #6c4c0f;
+}
+
+.tab, .waiting, .vote-count, .subtitle {
+  color: #d2d9e4;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+button:focus-visible, .input:focus-visible {
+  outline: 3px solid #ffdc75;
+  outline-offset: 2px;
 }
 
 @media (max-width: 768px) {
