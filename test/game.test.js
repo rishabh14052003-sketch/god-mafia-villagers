@@ -116,3 +116,60 @@ test('parity after a night action ends the game; host rematch deals to the same 
   assert.ok(host.state.players.every(p => p.isAlive));
   assert.equal(host.state.winner, null);
 });
+
+test('two Mafia resolve one night, keep roles private, and play on if one Mafia is eliminated', async t => {
+  const { lobby } = await setup(t);
+  const players = await lobby(10);
+  await start(players);
+  const mafia = players.filter(seat => seat.state.role === 'mafia');
+  const mafiaIds = mafia.map(seat => seat.state.playerId).sort();
+  assert.equal(mafia.length, 2);
+  const god = players.find(seat => seat.state.role === 'god');
+  assert.deepEqual(god.state.mafiaPlayers.map(p => p.id).sort(), mafiaIds);
+  for (const seat of players) {
+    assert.ok(seat.state.players.every(p => !p.role));
+    if (seat !== god) assert.equal(seat.state.mafiaPlayers.length, 0);
+  }
+  for (const member of mafia) {
+    assert.ok(member.state.eligibleTargets.every(id => !mafiaIds.includes(id)));
+  }
+  pick(mafia[0], 'mafiaKill', mafia[0].state.eligibleTargets[0]);
+  pick(mafia[1], 'mafiaKill', mafia[1].state.eligibleTargets[1]);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'voting')));
+  const living = players.filter(isAlive);
+  assert.equal(living.length, 9);
+  const dead = players.find(seat => !isAlive(seat));
+  assert.deepEqual(dead.state.eligibleTargets, []);
+  for (const seat of living) {
+    assert.ok(!seat.state.eligibleTargets.includes(dead.state.playerId));
+    const target = seat === mafia[0] ? mafia[1] : mafia[0];
+    pick(seat, 'vote', target.state.playerId);
+  }
+  const result = await waitFor(god, 'state', s => s.phase === 'results');
+  assert.equal(result.result.outcome, 'eliminated');
+  assert.equal(result.result.player.id, mafia[0].state.playerId);
+  assert.equal(result.result.player.role, 'mafia');
+  assert.equal(result.winner, null);
+  assert.ok(result.players.filter(p => p.isAlive).every(p => !p.role));
+});
+
+test('a tie eliminates nobody and an empty ballot also advances the round', async t => {
+  const { lobby } = await setup(t, { voteMs: 900, resultsMs: 250 });
+  const players = await lobby(6);
+  await start(players);
+  const mafia = players.find(seat => seat.state.role === 'mafia');
+  pick(mafia, 'mafiaKill', mafia.state.eligibleTargets[0]);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'voting')));
+  const [a, b] = players.filter(isAlive);
+  pick(a, 'vote', b.state.playerId);
+  pick(b, 'vote', a.state.playerId);
+  const tied = await waitFor(mafia, 'state', s => s.phase === 'results');
+  assert.equal(tied.result.outcome, 'tie');
+  assert.equal(tied.players.filter(p => p.isAlive).length, 5);
+  const secondNight = await waitFor(mafia, 'state', s => s.phase === 'night' && s.round === 2);
+  pick(mafia, 'mafiaKill', secondNight.eligibleTargets[0]);
+  const empty = await waitFor(mafia, 'state', s => s.phase === 'results' && s.round === 2);
+  assert.equal(empty.result.outcome, 'noVotes');
+  assert.equal(empty.players.filter(p => p.isAlive).length, 4);
+  await waitFor(mafia, 'state', s => s.phase === 'night' && s.round === 3);
+});
