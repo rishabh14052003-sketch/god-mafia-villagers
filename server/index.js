@@ -13,8 +13,7 @@ function dealRoles(players) {
 
   const roles = [
     ...Array(mafiaCount).fill('mafia'),
-    'god',
-    ...Array(count - mafiaCount - 1).fill('villager')
+    ...Array(count - mafiaCount).fill('villager')
   ];
   for (let i = roles.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -28,7 +27,8 @@ function eligibleTargets(room, player) {
   const alive = room.players.filter(candidate => candidate.isAlive);
   if (room.phase === 'voting') return alive.map(candidate => candidate.id);
   if (room.phase === 'night' && player.role === 'mafia') {
-    return alive.filter(candidate => candidate.role !== 'mafia').map(candidate => candidate.id);
+    // Filtering out teammates would disclose their roles in the list of choices.
+    return alive.filter(candidate => candidate.id !== player.id).map(candidate => candidate.id);
   }
   return [];
 }
@@ -58,8 +58,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     const players = room.players.map(player => ({
       ...identity(player),
       connected: Boolean(player.socketId),
-      isAlive: player.isAlive,
-      ...(room.phase === 'gameover' ? { role: player.role } : {})
+      isAlive: player.isAlive
     }));
     const shared = {
       roomId: room.id, hostId: room.hostId, phase: room.phase, round: room.round,
@@ -72,7 +71,6 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
         ...shared,
         playerId: viewer.id,
         role: viewer.role,
-        mafiaPlayers: viewer.role === 'god' ? room.players.filter(p => p.role === 'mafia').map(identity) : [],
         eligibleTargets: eligibleTargets(room, viewer),
         myVote: room.votes.get(viewer.id) || null
       });
@@ -125,7 +123,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     if (leaders.length === 1) {
       const eliminated = room.players.find(p => p.id === leaders[0][0]);
       eliminated.isAlive = false;
-      room.result = { outcome: 'eliminated', player: { ...identity(eliminated), role: eliminated.role } };
+      room.result = { outcome: 'eliminated', player: identity(eliminated) };
     } else {
       room.result = { outcome: entries.length ? 'tie' : 'noVotes', player: null };
     }

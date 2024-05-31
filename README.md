@@ -1,27 +1,28 @@
-# God Mafia and Villagers 🎭
+# Lampwick Harbor · Mafia & Villagers
 
-A multiplayer social deduction game similar to Among Us, where players must identify and eliminate the Mafia before they take over the village.
+A multiplayer social deduction game set in a harbor village. At night, the Mafia choose a victim. At daybreak, the surviving players vote on who they suspect.
 
 ## Game Rules
 
 ### Roles
-- **Mafia 🔪**: Kills villagers at night. Only revealed to the God.
-- **God 👼**: Knows who the Mafia is and must guide villagers to victory.
-- **Villagers 👤**: Must vote to eliminate the Mafia during the day.
+- **Mafia** players can choose a victim at night and vote during the day.
+- **Villagers** watch for clues and vote during the day.
+
+Each player gets a sealed private assignment. Select **Reveal my role** when only you can see your screen. **View my role** lets you check it again during play. The roster, elimination announcements and final results keep individual assignments private, even between Mafia players.
 
 ### Role Distribution
-- **3–9 players**: 1 Mafia, 1 God, rest Villagers
-- **10-20 players**: 1 God, 2 Mafia, rest Villagers
-- **21–30 players**: 1 God, 3 Mafia, rest Villagers
-- **31+ players**: 1 God, Mafia = floor(players/10), rest Villagers
+- **3–9 players**: 1 Mafia, rest Villagers
+- **10–20 players**: 2 Mafia, rest Villagers
+- **21–30 players**: 3 Mafia, rest Villagers
+- **31+ players**: Mafia = floor(players/10), rest Villagers
 
 ### Gameplay
-1. **Night Phase**: The first valid Mafia choice settles the night. Mafia can only target living non-Mafia players. God learns who the Mafia is.
+1. **Night Phase**: Each living Mafia player can choose any other living player. The first valid choice settles the night. Other Mafia are hidden, so a choice can eliminate a teammate.
 2. **Voting Phase**: Living players have up to 90 seconds to vote for a living suspect. Voting closes early when everyone eligible has voted.
 3. **Elimination**: The player with the most votes is eliminated. A tie or an empty ballot eliminates nobody. Everyone sees the result before the next round.
 4. **Win Conditions**:
    - Villagers win when no Mafia remain alive.
-   - Mafia win when they equal or outnumber the other living players, including God. The server checks after every elimination or forfeited seat.
+   - Mafia win when they equal or outnumber the living Villagers. The server checks after every elimination or forfeited seat.
 
 ## Setup
 
@@ -92,9 +93,9 @@ npm run client
    - The host (initially the room creator) clicks "Start Game"
 
 4. **Game Phases**:
-   - **Night**: Mafia selects a victim. God sees who the Mafia is.
+   - **Night**: Mafia select a victim. Villagers wait for morning.
    - **Voting**: Living players have up to 90 seconds to vote. Spectators can follow the tally.
-   - **Results**: See who was eliminated and their role.
+   - **Results**: See the name of the eliminated player, or the outcome of a tied or empty ballot.
    - **Repeat** until a team wins.
 
 5. **Reconnect or spectate**:
@@ -107,15 +108,15 @@ npm run client
 
 - **Backend**: Node.js, Express, Socket.io
 - **Frontend**: React, Socket.io-client
-- **Styling**: CSS3 with modern gradients and glassmorphism
+- **Presentation**: React scene transitions, original harbor films and still-image fallbacks
 
 ## Features
 
 - ✅ Real-time multiplayer with Socket.io
 - ✅ Dynamic role assignment based on player count
 - ✅ 90-second voting timer
-- ✅ Role-specific information (God sees Mafia)
-- ✅ Beautiful modern UI with glassmorphism design
+- ✅ Private Mafia and Villager assignments
+- ✅ Animated harbor scenes with a playback toggle and support for reduced motion
 - ✅ Responsive design for mobile and desktop
 - ✅ Game state management (waiting, night, voting, results, gameover)
 

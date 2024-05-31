@@ -25,6 +25,7 @@ let sockets;
 beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   window.sessionStorage.clear();
+  window.localStorage.clear();
   window.history.replaceState(null, '', '/');
   sockets = [];
   io.mockImplementation(() => {
@@ -49,7 +50,9 @@ function mount() {
 }
 
 function button(name) {
-  return [...container.querySelectorAll('button')].find(el => el.textContent.trim() === name);
+  return [...container.querySelectorAll('button')].find(el =>
+    (el.getAttribute('aria-label') || el.textContent.trim()) === name
+  );
 }
 
 function input(label) {
@@ -70,7 +73,7 @@ const players = [
 ];
 const lobby = {
   roomId: 'ABC123', playerId: 'guest', hostId: 'host', players,
-  phase: 'waiting', round: 0, role: null, mafiaPlayers: [], eligibleTargets: [],
+  phase: 'waiting', round: 0, role: null, eligibleTargets: [],
   voteCounts: {}, myVote: null, deadline: null, killedPlayer: null, result: null, winner: null,
 };
 
@@ -115,4 +118,69 @@ test('an eliminated player receives phase updates without action buttons', () =>
     ...spectator, phase: 'results', result: { outcome: 'tie', player: null }, deadline: null,
   }));
   expect(container.textContent.toLowerCase()).toMatch(/tie/);
+});
+
+test.each(['Mafia', 'Villager'])('%s receives a sealed card that can be revealed and concealed', role => {
+  const socket = mount();
+  act(() => socket.receive('state', {
+    ...lobby, round: 1, phase: 'night', role: role.toLowerCase(),
+    eligibleTargets: role === 'Mafia' ? ['host', 'third'] : [],
+  }));
+  const card = () => container.querySelector('[role="dialog"][aria-label="Your role"]');
+  expect(card().textContent).not.toMatch(/mafia|villager/i);
+  act(() => button('Reveal my role').click());
+  expect(card().querySelector('h2').textContent).toBe(role);
+  for (const p of players) expect(card().textContent).not.toContain(p.name);
+  act(() => button('Enter game').click());
+  expect(card()).toBeNull();
+  act(() => button('View my role').click());
+  expect(card().textContent).not.toMatch(/mafia|villager/i);
+  act(() => button('Skip reveal').click());
+  expect(card()).toBeNull();
+});
+
+test('the roster and elimination report do not identify individual roles, including after game over', () => {
+  const socket = mount();
+  // Even a record from an older server with extra fields must not expose a role.
+  const result = {
+    ...lobby, phase: 'results', round: 1, role: 'villager',
+    players: players.map(p => ({ ...p, role: p.id === 'host' ? 'mafia' : 'villager' })),
+    result: { outcome: 'eliminated', player: { id: 'host', name: 'Ada', role: 'mafia' } },
+  };
+  for (const state of [result, { ...result, phase: 'gameover', winner: 'villagers' }]) {
+    act(() => socket.receive('state', state));
+    const reports = [...container.querySelectorAll('p')].filter(p => p.textContent.includes('Ada was eliminated'));
+    expect(reports.length).toBeGreaterThan(0);
+    for (const report of reports) expect(report.textContent).not.toMatch(/mafia|villager/i);
+    for (const row of container.querySelectorAll('li')) {
+      expect(row.textContent).not.toMatch(/mafia|villager/i);
+    }
+  }
+  expect(container.textContent).toMatch(/villagers win/i);
+});
+
+test('pausing a scene switches to its still frame until playback resumes', () => {
+  mount();
+  expect(container.querySelector('video')).not.toBeNull();
+  act(() => button('Pause animation').click());
+  expect(container.querySelector('video')).toBeNull();
+  act(() => button('Play animation').click());
+  expect(container.querySelector('video')).not.toBeNull();
+});
+
+test('the system reduced-motion preference starts the game with a still scene', () => {
+  const previous = window.matchMedia;
+  window.matchMedia = query => ({
+    matches: query === '(prefers-reduced-motion: reduce)',
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  try {
+    mount();
+    expect(container.querySelector('video')).toBeNull();
+    expect(button('Create Room')).toBeDefined();
+  } finally {
+    if (previous) window.matchMedia = previous;
+    else delete window.matchMedia;
+  }
 });

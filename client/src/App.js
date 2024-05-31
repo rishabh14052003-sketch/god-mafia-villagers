@@ -1,58 +1,59 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import useRoomConnection from './useRoomConnection';
+import { Dialog, RoleReveal, Stage, useMotion } from './Cinema';
 import './App.css';
 
-const roleNames = { mafia: 'Mafia', god: 'God', villager: 'Villager' };
-
-function Home({ invitedRoom, enabled, send }) {
+function HomeForm({ invitedRoom, enabled, send }) {
   const [mode, setMode] = useState(invitedRoom ? 'join' : 'create');
   const [code, setCode] = useState(invitedRoom);
   const [name, setName] = useState('');
   const joining = mode === 'join';
   const valid = name.trim() && (!joining || /^[A-Z0-9]{6}$/.test(code));
-
   function submit(event) {
     event.preventDefault();
     if (!enabled || !valid) return;
     if (joining) send('joinRoom', { roomId: code, playerName: name.trim() });
     else send('createRoom', name.trim());
   }
-
-  return (
-    <>
-      <h1 className="title">God Mafia and Villagers</h1>
-      <p className="subtitle">A multiplayer social deduction game</p>
-      <div className="tabs" role="group" aria-label="Room options">
-        <button className={joining ? 'tab' : 'tab active'} aria-pressed={!joining}
-          onClick={() => setMode('create')}>Create Room</button>
-        <button className={joining ? 'tab active' : 'tab'} aria-pressed={joining}
-          onClick={() => setMode('join')}>Join Room</button>
-      </div>
-      <form className="form" onSubmit={submit}>
+  return <section className="panel entry">
+    <div className="eyebrow">Multiplayer lobby</div>
+    <h2>Enter the village.</h2>
+    <div className="tabs" role="group" aria-label="Room options">
+      <button type="button" aria-pressed={!joining} onClick={() => setMode('create')}>Create Room</button>
+      <button type="button" aria-pressed={joining} onClick={() => setMode('join')}>Join Room</button>
+    </div>
+    <form onSubmit={submit} className="stack">
+      <div className="field">
         <label htmlFor="player-name">Player name</label>
-        <input id="player-name" className="input" value={name} maxLength={40}
+        <input id="player-name" placeholder="Enter your name" value={name} maxLength={40}
           autoComplete="nickname" required onChange={event => setName(event.target.value)} />
-        {joining && <>
-          <label htmlFor="room-code">Room code</label>
-          <input id="room-code" className="input" value={code} required
-            maxLength={6} pattern="[A-Z0-9]{6}" autoComplete="off" spellCheck={false}
-            onChange={event => setCode(event.target.value.trim().toUpperCase())} />
-        </>}
-        <button className="button primary" type="submit" disabled={!enabled || !valid}>
-          {joining ? 'Join Game' : 'Create New Room'}
-        </button>
-      </form>
-      <section className="rules">
-        <h2>Game rules</h2>
-        <ul>
-          <li><strong>Mafia</strong> choose a victim each night. The first valid choice settles the night.</li>
-          <li><strong>God</strong> knows the Mafia and helps the villagers identify them.</li>
-          <li><strong>Living players</strong> have 90 seconds to vote. A tie or an empty ballot eliminates nobody.</li>
-          <li><strong>Villagers win</strong> when all Mafia are gone. Mafia win when they equal or outnumber the other living players.</li>
-        </ul>
-      </section>
-    </>
-  );
+      </div>
+      {joining && <div className="field">
+        <label htmlFor="room-code">Room code</label>
+        <input id="room-code" placeholder="6-character code" value={code} required maxLength={6}
+          pattern="[A-Z0-9]{6}" autoComplete="off" spellCheck={false}
+          onChange={event => setCode(event.target.value.trim().toUpperCase())} />
+      </div>}
+      <button className="action arrow" type="submit" disabled={!enabled || !valid}>
+        {joining ? 'Join Game' : 'Create New Room'}
+      </button>
+    </form>
+  </section>;
+}
+
+function Rules({ close }) {
+  return <Dialog label="Game rules" onClose={close}>
+    <div className="dialog-body">
+      <div className="eyebrow">How to play</div><h2>Game rules</h2>
+      <dl className="rules">
+        <dt>Private roles</dt><dd>Everyone receives a private Mafia or Villager assignment. Keep yours to yourself.</dd>
+        <dt>Night</dt><dd>The Mafia choose a living player. The first valid choice ends the night.</dd>
+        <dt>Voting</dt><dd>Discuss your suspicions. Living players have 90 seconds to vote. A tied or empty ballot eliminates nobody.</dd>
+        <dt>Winning</dt><dd>Villagers win when all Mafia are gone. Mafia win when they equal or outnumber the other living players.</dd>
+      </dl>
+      <button type="button" className="action" onClick={close}>Back to game</button>
+    </div>
+  </Dialog>;
 }
 
 function Invite({ roomId }) {
@@ -60,47 +61,39 @@ function Invite({ roomId }) {
   const field = useRef(null);
   const invite = new URL(window.location.pathname, window.location.origin);
   invite.searchParams.set('room', roomId);
-
   async function copy() {
     try {
       await navigator.clipboard.writeText(invite.href);
       setFeedback('Invite link copied.');
     } catch {
-      // LAN HTTP origins often have no Clipboard API.
       field.current?.focus();
       field.current?.select();
-      setFeedback('Select and copy the invite link above.');
+      setFeedback('Copy the selected link to invite a friend.');
     }
   }
-
-  return (
-    <div className="invite">
-      <label htmlFor="invite-link">Invite link</label>
-      <input ref={field} id="invite-link" className="input" readOnly value={invite.href}
-        onFocus={event => event.target.select()} />
-      <button className="button secondary" onClick={copy}>Copy invite link</button>
-      <span role="status">{feedback}</span>
+  return <div className="invite">
+    <label htmlFor="invite-link">Invite link</label>
+    <div className="invite-field">
+      <input ref={field} id="invite-link" readOnly value={invite.href} onFocus={event => event.target.select()} />
+      <button type="button" onClick={copy} aria-label="Copy invite link">Copy</button>
     </div>
-  );
+    {feedback && <small role="status">{feedback}</small>}
+  </div>;
 }
 
 function Roster({ state }) {
-  return (
-    <section className="players-list">
-      <h2>Players ({state.players.length})</h2>
-      <ul>{state.players.map(player => (
-        <li className="player-card" key={player.id}>
-          <span>{player.name}{player.id === state.playerId && ' (you)'}</span>
-          <span className="badges">
-            {player.id === state.hostId && <span className="badge admin">Host</span>}
-            {state.phase === 'gameover' && <span className="badge">{roleNames[player.role]}</span>}
-            {!player.isAlive && <span className="badge dead">Eliminated</span>}
-            {!player.connected && <span className="badge">Offline</span>}
-          </span>
-        </li>
-      ))}</ul>
-    </section>
-  );
+  return <section className="roster">
+    <h3>Players <span>{state.players.length}</span></h3>
+    <ul>{state.players.map(player => <li className="player-card" key={player.id}>
+      <span aria-hidden="true" className={'avatar' + (player.isAlive ? '' : ' out')}>{Array.from(player.name)[0]}</span>
+      <span className="player-name">{player.name}{player.id === state.playerId && <small> (you)</small>}</span>
+      <span className="tags">
+        {player.id === state.hostId && <span>Host</span>}
+        {!player.isAlive && <span>Eliminated</span>}
+        {!player.connected && <span>Offline</span>}
+      </span>
+    </li>)}</ul>
+  </section>;
 }
 
 function Countdown({ deadline }) {
@@ -110,124 +103,128 @@ function Countdown({ deadline }) {
     return () => clearInterval(timer);
   }, []);
   const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
-  return <p className="timer" role="timer">Time remaining: {seconds}s</p>;
+  return <span role="timer" aria-label={seconds + ' seconds left'} className="timer">
+    {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+  </span>;
 }
 
-function Result({ result }) {
-  if (!result) return null;
-  if (result.outcome === 'tie') return <p>The vote tied. Nobody was eliminated.</p>;
-  if (result.outcome === 'noVotes') return <p>No votes were cast. Nobody was eliminated.</p>;
-  return <p>{result.player.name} was eliminated. Their role was {roleNames[result.player.role]}.</p>;
+function outcome(result) {
+  if (!result) return '';
+  if (result.outcome === 'tie') return 'The vote tied. Nobody was eliminated.';
+  if (result.outcome === 'noVotes') return 'No votes were cast. Nobody was eliminated.';
+  return result.player.name + ' was eliminated.';
 }
 
-function Round({ state, enabled, send }) {
-  const { phase, role, roomId, players, eligibleTargets, voteCounts } = state;
-  const alive = players.find(player => player.id === state.playerId)?.isAlive;
-  const targets = players.filter(player => eligibleTargets.includes(player.id));
-  const night = phase === 'night';
-
-  return (
-    <>
-      <header className="game-header">
-        <h1>Round {state.round}</h1>
-        <p className="role-display">Your role: {roleNames[role]}</p>
-      </header>
-      {!alive && <p className="spectator" role="status"><strong>Spectating</strong> · You were eliminated. Follow the rest of the game here.</p>}
-      <section className={'phase-content ' + phase}>
-        <h2 aria-live="polite">{{ night: 'Night', voting: 'Voting', results: 'Voting results' }[phase]}</h2>
-        {night && alive && role === 'god' && (
-          <div className="god-info">
-            <h3>Known Mafia</h3>
-            <p>{state.mafiaPlayers.map(player => player.name).join(', ')}</p>
-          </div>
-        )}
-        {night && (!alive || role !== 'mafia') && <p>Waiting for the Mafia to choose.</p>}
-        {phase === 'voting' && <>
-          {state.deadline && <Countdown key={state.deadline} deadline={state.deadline} />}
-          {state.killedPlayer && <p className="killed-announcement">{state.killedPlayer.name} was killed last night.</p>}
-        </>}
-        {alive && targets.length > 0 && (night || phase === 'voting') && <>
-          <h3>{night ? 'Choose a victim' : 'Vote to eliminate a suspect'}</h3>
-          <div className="players-grid">
-            {targets.map(player => (
-              <div key={player.id} className="player-vote-card">
-                <button className={'player-button ' + (night ? 'kill' : 'vote')}
-                  disabled={!enabled} aria-pressed={night ? undefined : state.myVote === player.id}
-                  onClick={() => send(night ? 'mafiaKill' : 'vote', { roomId, targetId: player.id })}>
-                  {player.name}
-                </button>
-                {!night && <span className="vote-count">
-                  {voteCounts[player.id] || 0} votes{state.myVote === player.id && ' · Your vote'}
-                </span>}
-              </div>
-            ))}
-          </div>
-        </>}
-        {phase === 'voting' && !alive && (
-          <ul className="spectator-votes">{players.filter(player => player.isAlive).map(player =>
-            <li key={player.id}>{player.name} · {voteCounts[player.id] || 0} votes</li>
-          )}</ul>
-        )}
-        {phase === 'results' && <>
-          <Result result={state.result} />
-          <p className="waiting">The next round starts shortly.</p>
-        </>}
-      </section>
-    </>
-  );
-}
-
-function Room({ state, enabled, send }) {
-  const { phase, roomId } = state;
+function Lobby({ state, enabled, send }) {
   const host = state.hostId === state.playerId;
-  const enoughPlayers = state.players.filter(player => player.connected).length >= 3;
-  return (
-    <>
-      {phase === 'waiting' && <>
-        <h1 className="title">Game Lobby</h1>
-        <p className="room-info">Room code <strong>{roomId}</strong></p>
-        <Invite roomId={roomId} />
-        {host && <button className="button primary" disabled={!enabled || !enoughPlayers}
-          onClick={() => send('startGame', roomId)}>Start Game</button>}
-        <p className="waiting" role="status">{!enoughPlayers ? 'At least 3 connected players are needed.'
-          : !host ? 'Waiting for the host to start.' : ''}</p>
+  const connected = state.players.filter(p => p.connected).length;
+  return <>
+    <div className="eyebrow">Room code</div><p className="room-code">{state.roomId}</p>
+    <Invite roomId={state.roomId} />
+    {host && <button type="button" className="action arrow" disabled={!enabled || connected < 3}
+      onClick={() => send('startGame', state.roomId)}>Start Game</button>}
+    {(connected < 3 || !host) && <p className="help">{connected < 3 ? 'At least 3 connected players are needed.' : 'Waiting for the host to start.'}</p>}
+  </>;
+}
+
+function Actions({ state, enabled, send, onRole }) {
+  const { players, phase, voteCounts, playerId, roomId } = state;
+  const alive = players.find(player => player.id === playerId)?.isAlive;
+  const night = phase === 'night';
+  const targets = players.filter(player => state.eligibleTargets.includes(player.id));
+  return <>
+    <div className="action-header"><span className="eyebrow">Round {state.round}</span>
+      <button type="button" className="small-button" onClick={onRole}>View my role</button></div>
+    {!alive && <p className="spectator" role="status"><strong>Spectating</strong> · You were eliminated.</p>}
+    {phase === 'results' ? <><h2>The verdict</h2><p>{outcome(state.result)}</p><p className="help">The next round starts shortly.</p></>
+      : <>
+        <h2>{night ? (targets.length ? 'Choose a victim' : 'Night watch') : 'Cast your vote'}</h2>
+        {night && !targets.length && <p>The village is waiting for a night action.</p>}
+        {!night && <div className="ballot-time"><span>Ballot closes in</span>
+          {state.deadline && <Countdown key={state.deadline} deadline={state.deadline} />}</div>}
+        {alive && targets.length > 0 && <div className="targets">
+          {targets.map(player => <button key={player.id} className="target" disabled={!enabled} type="button"
+            aria-pressed={night ? undefined : state.myVote === player.id}
+            onClick={() => send(night ? 'mafiaKill' : 'vote', { roomId, targetId: player.id })}>
+            <span>{player.name}</span>{!night && <small>{voteCounts[player.id] || 0} votes</small>}
+          </button>)}
+        </div>}
+        {!night && !alive && <ul className="tallies">{players.filter(p => p.isAlive).map(p =>
+          <li key={p.id}>{p.name}<span>{voteCounts[p.id] || 0} votes</span></li>)}</ul>}
       </>}
-      {phase === 'gameover' && <>
-        <h1 className="title">Game over</h1>
-        <section className={'result ' + state.winner}>
-          <h2>{state.winner === 'mafia' ? 'Mafia win!' : 'Villagers win!'}</h2>
-          {state.killedPlayer && <p>{state.killedPlayer.name} was killed last night.</p>}
-          <Result result={state.result} />
-        </section>
-        {host ? <button className="button primary" disabled={!enabled}
-          onClick={() => send('rematch', roomId)}>{enoughPlayers ? 'Rematch' : 'Reopen lobby'}</button>
-          : <p className="waiting">Waiting for the host to start the next game.</p>}
-      </>}
-      {phase !== 'waiting' && phase !== 'gameover' && <Round state={state} enabled={enabled} send={send} />}
-      <Roster state={state} />
-    </>
-  );
+  </>;
+}
+
+function RoomPanel({ state, enabled, send, onRole }) {
+  const enough = state.players.filter(p => p.connected).length >= 3;
+  return <section className="panel room-panel">
+    <div key={state.phase} className="phase-panel">
+      {state.phase === 'waiting' ? <Lobby state={state} enabled={enabled} send={send} />
+        : state.phase === 'gameover' ? <>
+          <div className="eyebrow">Game over</div><h2>Play again?</h2>
+          {state.hostId === state.playerId ? <button className="action arrow" type="button" disabled={!enabled}
+            onClick={() => send('rematch', state.roomId)}>{enough ? 'Rematch' : 'Reopen lobby'}</button>
+            : <p>Waiting for the host to start the next game.</p>}
+        </> : <Actions state={state} enabled={enabled} send={send} onRole={onRole} />}
+    </div>
+    <Roster state={state} />
+  </section>;
+}
+
+function FilmCaption({ state }) {
+  if (!state) return <>
+    <div className="scene-kicker"><i /> Social deduction game</div>
+    <h1 className="cover-title" aria-label="Mafia & Villagers">Mafia <em>&amp;</em><br />Villagers</h1>
+    <p>Find the Mafia before the village falls.</p>
+  </>;
+  const captions = {
+    waiting: ['Gathering at the harbor', 'Game Lobby', 'Invite your friends to take a seat.'],
+    night: ['After dark', 'Night', 'The village waits for morning.'],
+    voting: ['Daybreak', 'Voting', state.killedPlayer ? state.killedPlayer.name + ' was killed last night.' : 'Discuss your suspicions before the ballot closes.'],
+    results: ['The count is in', 'Voting results', outcome(state.result)],
+    gameover: ['Game over', state.winner === 'mafia' ? 'Mafia win!' : 'Villagers win!',
+      outcome(state.result) || (state.killedPlayer ? state.killedPlayer.name + ' was killed last night.' : 'The game has ended.')]
+  };
+  const [label, title, detail] = captions[state.phase];
+  return <><div className="scene-kicker"><i />{label}</div><h1>{title}</h1><p>{detail}</p></>;
 }
 
 export default function App() {
-  const [invitedRoom] = useState(() =>
-    (new URLSearchParams(window.location.search).get('room') || '').trim().toUpperCase());
+  const [invitedRoom] = useState(() => (new URLSearchParams(window.location.search).get('room') || '').trim().toUpperCase());
   const { state, status, error, entering, send } = useRoomConnection(invitedRoom);
+  const motion = useMotion();
+  const [overlay, setOverlay] = useState(null);
+  const phase = state?.phase || 'home';
+  const round = state?.round;
+  const role = state?.role;
+  useLayoutEffect(() => {
+    if (phase === 'night' && round === 1 && role) setOverlay('role');
+    else if (phase === 'home' || phase === 'waiting' || phase === 'gameover') setOverlay(current => current === 'role' ? null : current);
+  }, [phase, round, role]);
+  const scene = phase === 'results' && state.result?.outcome === 'eliminated' ? 'departure'
+    : phase === 'gameover' && state.winner === 'mafia' ? 'storm'
+    : ['voting', 'results', 'gameover'].includes(phase) ? 'dawn' : 'night';
+  const departure = phase === 'gameover' && (state.result?.outcome === 'eliminated' || (!state.result && state.killedPlayer));
   const ready = status === 'ready';
-  const connectionMessages = {
-    connecting: 'Connecting to the game server…',
-    resuming: 'Restoring your seat…',
-    offline: 'Connection lost. Reconnecting…'
-  };
-
-  return (
-    <main className="App">
-      <div className="container">
-        {!ready && <p className="connection-status" role="status">{connectionMessages[status]}</p>}
-        {error && <p className="error" role="alert">{error}</p>}
-        {state ? <Room state={state} enabled={ready} send={send} />
-          : <Home invitedRoom={invitedRoom} enabled={ready && !entering} send={send} />}
-      </div>
-    </main>
-  );
+  const statusText = { ready: 'Server online', connecting: 'Connecting…', resuming: 'Restoring seat…', offline: 'Reconnecting…' }[status];
+  return <main className={'app' + (motion.paused ? ' motion-off' : '')}>
+    <div inert={overlay ? '' : undefined} aria-hidden={overlay ? true : undefined}>
+    <header className="masthead"><div className="mast-inner">
+      <div className="wordmark"><span className="brand-mark" aria-hidden="true"><i className="lantern" /></span>Lampwick Harbor</div>
+      <div className="nav"><span className={'connection' + (ready ? ' online' : '')} role="status"><i />{statusText}</span>
+        <button type="button" className="rules-button" onClick={() => setOverlay('rules')}><span aria-hidden="true">?</span>Game rules</button></div>
+    </div></header>
+    <div className="layout">
+      {error && <p className="error" role="alert">{error}</p>}
+      <Stage key={phase + (round || '')} scene={scene} openingScene={departure ? 'departure' : null} motion={motion} phaseKey={phase + (round || '')}>
+        <FilmCaption state={state} />
+      </Stage>
+      <aside>{state ? <RoomPanel state={state} enabled={ready} send={send} onRole={() => setOverlay('role')} />
+        : <HomeForm enabled={ready && !entering} send={send} invitedRoom={invitedRoom} />}</aside>
+    </div>
+    {!state && <div className="game-facts"><span>3+ players</span><i /><span>Private roles</span><i /><span>90-second ballots</span></div>}
+    </div>
+    {overlay === 'rules' && <Rules close={() => setOverlay(null)} />}
+    {overlay === 'role' && role && <RoleReveal role={role} motion={motion} onClose={() => setOverlay(null)} />}
+  </main>;
 }
