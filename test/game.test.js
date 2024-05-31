@@ -173,3 +173,60 @@ test('a tie eliminates nobody and an empty ballot also advances the round', asyn
   assert.equal(empty.players.filter(p => p.isAlive).length, 4);
   await waitFor(mafia, 'state', s => s.phase === 'night' && s.round === 3);
 });
+
+test('a returning player recovers their seat and private role; departing host hands over ownership', async t => {
+  const { lobby, open } = await setup(t, { reconnectMs: 2000 });
+  const players = await lobby(5);
+  await start(players);
+  const [host, guest, observer] = players;
+  const { playerId, role } = guest.state;
+  guest.socket.disconnect();
+  const observed = await waitFor(observer, 'state', s => s.players.some(p => p.id === playerId && !p.connected));
+  assert.ok(observed.players.every(p => !p.role));
+  const returning = await open();
+  returning.socket.emit('resumeRoom', guest.session);
+  const restored = await waitFor(returning, 'state', s => s.playerId === playerId && s.phase === 'night');
+  assert.equal(restored.role, role);
+  assert.equal(restored.players.length, 5);
+  assert.ok(restored.players.find(p => p.id === playerId).connected);
+  host.socket.disconnect();
+  const transferred = await waitFor(returning, 'state', s => s.hostId && s.hostId !== host.state.playerId);
+  assert.ok(transferred.players.some(p => p.id === transferred.hostId && p.connected));
+});
+
+test('when the last Mafia permanently departs, villagers win', async t => {
+  const { lobby } = await setup(t, { reconnectMs: 150 });
+  const players = await lobby(5);
+  await start(players);
+  const mafia = players.find(seat => seat.state.role === 'mafia');
+  const spectator = players.find(seat => seat !== mafia);
+  mafia.socket.disconnect();
+  const final = await waitFor(spectator, 'state', s => s.phase === 'gameover');
+  assert.equal(final.winner, 'villagers');
+});
+
+test('voting out the final Mafia ends the game, and a small rematch reopens the lobby', async t => {
+  const { lobby, open } = await setup(t);
+  const players = await lobby(4);
+  await start(players);
+  const [host] = players;
+  const mafia = players.find(seat => seat.state.role === 'mafia');
+  pick(mafia, 'mafiaKill', mafia.state.eligibleTargets[0]);
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'voting')));
+  const living = players.filter(isAlive);
+  for (const seat of living) {
+    const target = seat === mafia ? living.find(other => other !== mafia) : mafia;
+    pick(seat, 'vote', target.state.playerId);
+  }
+  const result = await waitFor(host, 'state', s => s.phase === 'gameover');
+  assert.equal(result.winner, 'villagers');
+  players[2].socket.disconnect();
+  players[3].socket.disconnect();
+  await waitFor(host, 'state', s => s.players.filter(p => p.connected).length === 2);
+  host.socket.emit('rematch', host.session.roomId);
+  await waitFor(host, 'state', s => s.phase === 'waiting');
+  const replacement = await open();
+  replacement.socket.emit('joinRoom', { roomId: host.session.roomId, playerName: 'New guest' });
+  await waitFor(host, 'state', s => s.players.length === 3);
+  await start([host, players[1], replacement]);
+});
