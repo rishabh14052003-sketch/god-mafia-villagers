@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import useRoomConnection from './useRoomConnection';
+import { inviteLinks } from './inviteLinks';
 import { Dialog, RoleReveal, Stage, useMotion } from './Cinema';
 import './App.css';
 
@@ -56,14 +57,16 @@ function Rules({ close }) {
   </Dialog>;
 }
 
-function Invite({ roomId }) {
+function Invite({ roomId, lanHosts }) {
   const [feedback, setFeedback] = useState('');
+  const [selection, setSelection] = useState('');
   const field = useRef(null);
-  const invite = new URL(window.location.pathname, window.location.origin);
-  invite.searchParams.set('room', roomId);
+  const links = inviteLinks(window.location.href, roomId, lanHosts);
+  const invite = links.includes(selection) ? selection : links[0];
+  if (!invite) return <p className="help">Open the game using this computer’s network address to share an invite link.</p>;
   async function copy() {
     try {
-      await navigator.clipboard.writeText(invite.href);
+      await navigator.clipboard.writeText(invite);
       setFeedback('Invite link copied.');
     } catch {
       field.current?.focus();
@@ -72,9 +75,18 @@ function Invite({ roomId }) {
     }
   }
   return <div className="invite">
+    {links.length > 1 && <>
+      <label htmlFor="invite-network">Network address</label>
+      <select id="invite-network" value={invite} onChange={event => {
+        setSelection(event.target.value);
+        setFeedback('');
+      }}>
+        {links.map(link => <option key={link} value={link}>{new URL(link).host}</option>)}
+      </select>
+    </>}
     <label htmlFor="invite-link">Invite link</label>
     <div className="invite-field">
-      <input ref={field} id="invite-link" readOnly value={invite.href} onFocus={event => event.target.select()} />
+      <input ref={field} id="invite-link" readOnly value={invite} onFocus={event => event.target.select()} />
       <button type="button" onClick={copy} aria-label="Copy invite link">Copy</button>
     </div>
     {feedback && <small role="status">{feedback}</small>}
@@ -120,7 +132,7 @@ function Lobby({ state, enabled, send }) {
   const connected = state.players.filter(p => p.connected).length;
   return <>
     <div className="eyebrow">Room code</div><p className="room-code">{state.roomId}</p>
-    <Invite roomId={state.roomId} />
+    <Invite roomId={state.roomId} lanHosts={state.inviteHosts} />
     {host && <button type="button" className="action arrow" disabled={!enabled || connected < 3}
       onClick={() => send('startGame', state.roomId)}>Start Game</button>}
     {(connected < 3 || !host) && <p className="help">{connected < 3 ? 'At least 3 connected players are needed.' : 'Waiting for the host to start.'}</p>}

@@ -56,7 +56,9 @@ This will start:
 - Backend server on `http://localhost:3001`
 - React frontend on `http://localhost:3000`
 
-To play with friends on the same network, open the frontend using the host computer's LAN address (for example, `http://192.168.1.20:3000`) before copying the invite. Other devices must be able to reach ports 3000 and 3001. The development client connects to port 3001 on the frontend's hostname.
+For friends on the same network, open the game and copy the lobby invite. If you opened the game on localhost, the invite uses your computer’s network address and keeps the frontend port, including alternate ports such as 3002. If several adapters are available, choose the one connected to your friends’ network. Their devices need access to both the frontend port and the backend port (3001 by default in development).
+
+For friends on other networks, host the game at a publicly reachable URL. Opening the hosted site produces invites using its domain. To specify a different public frontend URL, set `REACT_APP_INVITE_BASE_URL` in the client environment before starting or building it.
 
 ### Production build and local checks
 

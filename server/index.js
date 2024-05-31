@@ -1,5 +1,7 @@
 const express = require('express');
 const http = require('http');
+const { isIPv4 } = require('node:net');
+const os = require('node:os');
 const path = require('path');
 const { Server } = require('socket.io');
 const { v4: uuidv4 } = require('uuid');
@@ -47,6 +49,45 @@ function normalizeRoomId(value) {
   return typeof value === 'string' ? value.trim().toUpperCase() : '';
 }
 
+function loopbackHost(value) {
+  const host = value.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const ipv4 = host.replace(/^::ffff:/, '');
+  return host === '::1' || host === 'localhost' || host.endsWith('.localhost')
+    || (isIPv4(ipv4) && ipv4.startsWith('127.'));
+}
+
+function inviteHostsFor({ address, headers }) {
+  if (!address || !loopbackHost(address)) return [];
+  if (Object.keys(headers).some(key => key === 'forwarded' || key.startsWith('x-forwarded-'))) return [];
+  try {
+    // Same-origin polling may send no Origin. Check the actual request host as
+    // well, so a locally proxied public game does not advertise private addresses.
+    if (!headers.host || !loopbackHost(new URL('http://' + headers.host).hostname)) return [];
+    if (headers.origin !== undefined) {
+      const origin = new URL(headers.origin);
+      if (!['http:', 'https:'].includes(origin.protocol) || origin.origin !== headers.origin
+        || !loopbackHost(origin.hostname)) return [];
+    } else if (headers['sec-fetch-site'] !== 'same-origin') {
+      return [];
+    }
+  } catch {
+    return [];
+  }
+  const physical = [];
+  const virtual = [];
+  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+    const addresses = /virtual|vethernet|vpn|docker|vbox|vmnet|hyper-v|tailscale|wsl|^(tun|tap|br-)/i.test(name)
+      ? virtual : physical;
+    for (const entry of entries || []) {
+      const ip = entry.address;
+      if (!entry.internal && isIPv4(ip) && !loopbackHost(ip) && !ip.startsWith('169.254.') && ip !== '0.0.0.0') {
+        addresses.push(ip);
+      }
+    }
+  }
+  return [...new Set([...physical, ...virtual])];
+}
+
 function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 30000 } = {}) {
   const app = express();
   app.use(express.static(path.join(__dirname, '..', 'client', 'build')));
@@ -66,9 +107,11 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       winner: room.winner, result: room.result, voteCounts: tallyVotes(room.votes)
     };
     for (const viewer of room.players) {
-      if (!viewer.socketId) continue;
-      io.to(viewer.socketId).emit('state', {
+      const socket = io.sockets.sockets.get(viewer.socketId);
+      if (!socket) continue;
+      socket.emit('state', {
         ...shared,
+        ...(room.phase === 'waiting' && { inviteHosts: socket.data.inviteHosts }),
         playerId: viewer.id,
         role: viewer.role,
         eligibleTargets: eligibleTargets(room, viewer),
@@ -209,6 +252,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
   }
 
   io.on('connection', socket => {
+    socket.data.inviteHosts = inviteHostsFor(socket.handshake);
     const error = message => socket.emit('roomError', message);
 
     function checkedName(value) {
@@ -335,4 +379,4 @@ if (require.main === module) {
   server.listen(port, () => console.log('Server running on port ' + port));
 }
 
-module.exports = { createGameServer };
+module.exports = { createGameServer, inviteHostsFor };

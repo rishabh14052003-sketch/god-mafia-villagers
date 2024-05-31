@@ -104,6 +104,19 @@ test('an invite prefills the code and a refresh resumes the saved seat', () => {
   expect(refreshed.emit).toHaveBeenCalledWith('resumeRoom', session);
 });
 
+test('a local lobby offers links for the host’s available networks', () => {
+  const socket = mount();
+  act(() => socket.receive('state', { ...lobby, inviteHosts: ['192.168.1.26', '10.0.0.8'] }));
+  const link = input('Invite link');
+  expect(link.value).toBe('http://192.168.1.26/?room=ABC123');
+  const network = input('Network address');
+  act(() => {
+    network.selectedIndex = 1;
+    network.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(link.value).toBe('http://10.0.0.8/?room=ABC123');
+});
+
 test('an eliminated player receives phase updates without action buttons', () => {
   const socket = mount();
   const spectator = {

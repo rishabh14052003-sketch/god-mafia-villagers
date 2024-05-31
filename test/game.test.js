@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { EventEmitter, once } = require('node:events');
 const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
-const { createGameServer } = require('../server');
+const os = require('node:os');
+const { createGameServer, inviteHostsFor } = require('../server');
 const clientRequire = createRequire(resolve(__dirname, '../client/package.json'));
 const { io: connect } = clientRequire('socket.io-client');
 
@@ -36,8 +37,8 @@ async function setup(t, options) {
   await once(server, 'listening');
   const url = `http://127.0.0.1:${server.address().port}`;
 
-  async function open() {
-    const socket = connect(url, { autoConnect: false, reconnection: false, transports: ['websocket'] });
+  async function open(extraHeaders) {
+    const socket = connect(url, { autoConnect: false, reconnection: false, transports: ['websocket'], extraHeaders });
     const seat = { socket, events: new EventEmitter() };
     for (const event of ['session', 'state', 'sessionExpired', 'roomError']) {
       socket.on(event, value => {
@@ -91,6 +92,31 @@ function assertPublicFields(state) {
     if (subject) assert.deepEqual(Object.keys(subject).sort(), ['id', 'name']);
   }
 }
+
+test('only a local lobby receives LAN suggestions, with physical adapters first', async t => {
+  t.mock.method(os, 'networkInterfaces', () => ({
+    'vEthernet (WSL)': [{ address: '172.19.0.1', internal: false }],
+    Ethernet: [{ address: '192.168.1.26', internal: false }, { address: 'fe80::1', internal: false }],
+    'Wi-Fi': [{ address: '169.254.1.2', internal: false }],
+    Loopback: [{ address: '127.0.0.1', internal: true }],
+  }));
+  const { open } = await setup(t);
+  const local = await open({ Origin: 'http://localhost:3002' });
+  local.socket.emit('createRoom', 'Host');
+  const roomId = (await waitFor(local, 'session')).roomId;
+  assert.deepEqual((await waitFor(local, 'state')).inviteHosts, ['192.168.1.26', '172.19.0.1']);
+  const other = await open({ Origin: 'https://game.example.com' });
+  other.socket.emit('joinRoom', { roomId, playerName: 'Guest' });
+  assert.deepEqual((await waitFor(other, 'state')).inviteHosts, []);
+
+  // A browser's same-origin polling request can arrive without an Origin header.
+  const headers = { host: 'localhost:3001', 'sec-fetch-site': 'same-origin' };
+  assert.deepEqual(inviteHostsFor({ address: '::ffff:127.0.0.1', headers }), local.state.inviteHosts);
+  assert.deepEqual(inviteHostsFor({ address: '192.168.1.98', headers }), []);
+  for (const overrides of [{ host: 'game.example.com' }, { origin: 'null' }, { 'x-forwarded-for': '127.0.0.1' }]) {
+    assert.deepEqual(inviteHostsFor({ address: '::1', headers: { ...headers, ...overrides } }), []);
+  }
+});
 
 test('the host needs three players to start and guests cannot start the game', async t => {
   const { lobby, open } = await setup(t);
