@@ -9,6 +9,7 @@
     "server": "nodemon server/index.js",
     "client": "cd client && npm start",
     "build": "cd client && npm run build",
+    "test": "node --test test/game.test.js && npm --prefix client test -- --watchAll=false --runInBand",
     "install-all": "npm install && cd client && npm install"
   },
   "dependencies": {
