@@ -83,10 +83,16 @@ function isAlive(seat) {
   return seat.state.players.find(p => p.id === seat.state.playerId).isAlive;
 }
 
+function voteCount(state) {
+  return Object.values(state.voteCounts).reduce((total, count) => total + count, 0);
+}
+
 function assertPublicFields(state) {
   assert.equal(Object.hasOwn(state, 'mafiaPlayers'), false);
   for (const player of state.players) {
-    assert.deepEqual(Object.keys(player).sort(), ['connected', 'id', 'isAlive', 'name']);
+    const fields = ['connected', 'id', 'isAlive', 'name'];
+    if (player.isBot) fields.push('isBot');
+    assert.deepEqual(Object.keys(player).sort(), fields.sort());
   }
   for (const subject of [state.killedPlayer, state.result?.player]) {
     if (subject) assert.deepEqual(Object.keys(subject).sort(), ['id', 'name']);
@@ -169,6 +175,100 @@ test('three players can vote out the Mafia on day one and rematch with another o
   for (const seat of players) pick(seat, 'vote', suspect.state.playerId);
   const final = await waitFor(host, 'state', s => s.phase === 'gameover');
   assert.equal(final.winner, 'mafia');
+});
+
+test('solo play cannot replace the players in a multiplayer lobby', async t => {
+  const { lobby } = await setup(t);
+  const [host, guest] = await lobby(2);
+  for (const seat of [guest, host]) {
+    seat.socket.emit('startSolo', seat.session.roomId);
+    await waitFor(seat, 'roomError');
+    assert.equal(seat.state.phase, 'waiting');
+    assert.equal(seat.state.players.length, 2);
+    assert.ok(seat.state.players.every(p => !p.isBot));
+  }
+});
+
+for (const humanRole of ['mafia', 'villager']) {
+  test(`solo play with a human ${humanRole} resolves bot ballots, night and rematch`, async t => {
+    const { lobby } = await setup(t, { botDelayMs: 50, resultsMs: 100 });
+    const [host] = await lobby(1);
+    let random = humanRole === 'mafia' ? 0.99 : 0;
+    t.mock.method(Math, 'random', () => random);
+    host.socket.emit('startSolo', host.session.roomId);
+    const opening = await waitFor(host, 'state', s => s.phase === 'voting');
+    random = 0.99; // Each bot votes for the other bot.
+    assert.equal(opening.solo, true);
+    assert.equal(opening.round, 1);
+    assert.equal(opening.role, humanRole);
+    assert.equal(opening.hostId, opening.playerId);
+    assert.equal(opening.players.length, 3);
+    const bots = opening.players.filter(p => p.isBot === true);
+    assert.equal(bots.length, 2);
+    assert.ok(bots.every(p => p.connected && p.isAlive));
+    assertPublicFields(opening);
+
+    const botVotes = await waitFor(host, 'state', s => bots.every(p => s.voteCounts[p.id] === 1));
+    assert.equal(botVotes.myVote, null);
+    pick(host, 'vote', opening.playerId);
+    const tied = await waitFor(host, 'state', s => s.phase === 'results');
+    assert.equal(tied.result.outcome, 'tie');
+    const night = await waitFor(host, 'state', s => s.phase === 'night');
+    if (humanRole === 'mafia') {
+      assert.deepEqual(night.eligibleTargets, bots.map(p => p.id));
+      pick(host, 'mafiaKill', bots[0].id);
+    } else {
+      assert.deepEqual(night.eligibleTargets, []);
+    }
+    const final = await waitFor(host, 'state', s => s.phase === 'gameover');
+    assert.equal(final.winner, 'mafia');
+    assert.equal(final.players.filter(p => !p.isAlive).length, 1);
+    assert.equal(final.players.find(p => !p.isAlive).id, final.killedPlayer.id);
+    if (humanRole === 'mafia') assert.equal(final.killedPlayer.id, bots[0].id);
+    assertPublicFields(final);
+
+    host.socket.emit('rematch', host.session.roomId);
+    const rematch = await waitFor(host, 'state', s => s.phase === 'voting');
+    assert.equal(rematch.solo, true);
+    assert.equal(rematch.round, 1);
+    assert.equal(rematch.players.filter(p => p.isBot).length, 2);
+    assert.ok(rematch.players.every(p => p.isAlive));
+    assert.deepEqual(rematch.voteCounts, {});
+    await waitFor(host, 'state', s => voteCount(s) === 2);
+  });
+}
+
+test('a solo player can reconnect after the original ballot deadline and finish voting', async t => {
+  const { lobby, open } = await setup(t, { voteMs: 700, botDelayMs: 50, reconnectMs: 4000 });
+  const [host] = await lobby(1);
+  host.socket.emit('startSolo', host.session.roomId);
+  const ballot = await waitFor(host, 'state', s => s.phase === 'voting' && voteCount(s) === 2);
+  host.socket.disconnect();
+  await new Promise(done => setTimeout(done, Math.max(0, ballot.deadline - Date.now()) + 100));
+
+  const returning = await open();
+  returning.socket.emit('resumeRoom', host.session);
+  const restored = await waitFor(returning, 'state');
+  assert.equal(restored.phase, 'voting');
+  assert.equal(restored.solo, true);
+  assert.equal(restored.playerId, ballot.playerId);
+  assert.equal(restored.hostId, ballot.playerId);
+  assert.equal(restored.role, ballot.role);
+  assert.deepEqual(restored.players, ballot.players);
+  assert.deepEqual(restored.voteCounts, ballot.voteCounts);
+  assert.ok(restored.deadline > Date.now());
+  const suspect = Object.keys(restored.voteCounts)[0];
+  pick(returning, 'vote', suspect);
+  const final = await waitFor(returning, 'state', s => s.phase === 'gameover');
+  assert.equal(final.result.player.id, suspect);
+  returning.socket.emit('returnToLobby', returning.session.roomId);
+  const reopened = await waitFor(returning, 'state', s => s.phase === 'waiting');
+  assert.ok(!reopened.solo);
+  assert.equal(reopened.hostId, ballot.playerId);
+  assert.deepEqual(reopened.players.map(p => p.id), [ballot.playerId]);
+  const guest = await open();
+  guest.socket.emit('joinRoom', { roomId: returning.session.roomId, playerName: 'Friend' });
+  await waitFor(returning, 'state', s => s.players.length === 2);
 });
 
 test('a tied three-player opening vote leads to a normal Mafia night and a win at parity', async t => {

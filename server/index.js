@@ -25,7 +25,7 @@ function dealRoles(players) {
 }
 
 function eligibleTargets(room, player) {
-  if (!player.isAlive || !player.socketId) return [];
+  if (!player.isAlive || (!player.socketId && !player.isBot)) return [];
   const alive = room.players.filter(candidate => candidate.isAlive);
   if (room.phase === 'voting') return alive.map(candidate => candidate.id);
   if (room.phase === 'night' && player.role === 'mafia') {
@@ -88,7 +88,7 @@ function inviteHostsFor({ address, headers }) {
   return [...new Set([...physical, ...virtual])];
 }
 
-function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 30000 } = {}) {
+function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 30000, botDelayMs = 1400 } = {}) {
   const app = express();
   app.use(express.static(path.join(__dirname, '..', 'client', 'build')));
   const server = http.createServer(app);
@@ -98,10 +98,12 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
   function broadcast(room) {
     const players = room.players.map(player => ({
       ...identity(player),
-      connected: Boolean(player.socketId),
+      ...(player.isBot && { isBot: true }),
+      connected: Boolean(player.socketId || player.isBot),
       isAlive: player.isAlive
     }));
     const shared = {
+      ...(room.solo && { solo: true }),
       roomId: room.id, hostId: room.hostId, phase: room.phase, round: room.round,
       players, deadline: room.deadline, killedPlayer: room.killedPlayer,
       winner: room.winner, result: room.result, voteCounts: tallyVotes(room.votes)
@@ -120,12 +122,37 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     }
   }
 
-  function setPhase(room, phase, delay, onTimeout) {
+  function clearRoomTimers(room) {
     clearTimeout(room.timer);
-    room.phase = phase;
+    clearTimeout(room.botTimer);
     room.timer = null;
+    room.botTimer = null;
+  }
+
+  function scheduleBot(room) {
+    if (!room.solo || room.botTimer || room.pausedAt != null) return;
+    const bot = room.players.find(p => p.isBot && p.isAlive && (
+      (room.phase === 'night' && p.role === 'mafia') ||
+      (room.phase === 'voting' && !room.votes.has(p.id))
+    ));
+    if (!bot) return;
+    room.botTimer = setTimeout(() => {
+      room.botTimer = null;
+      const targets = eligibleTargets(room, bot).filter(id => id !== bot.id);
+      if (!targets.length) return;
+      const targetId = targets[Math.floor(Math.random() * targets.length)];
+      if (room.phase === 'night') chooseVictim(room, bot, targetId);
+      else castVote(room, bot, targetId);
+    }, botDelayMs);
+    room.botTimer.unref();
+  }
+
+  function setPhase(room, phase, delay) {
+    clearRoomTimers(room);
+    room.phase = phase;
     room.deadline = null;
-    if (onTimeout) {
+    if (phase === 'voting' || phase === 'results') {
+      const onTimeout = phase === 'voting' ? finishVoting : startRound;
       room.deadline = Date.now() + delay;
       room.timer = setTimeout(() => {
         room.timer = null;
@@ -133,10 +160,11 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       }, delay);
       room.timer.unref();
     }
+    scheduleBot(room);
   }
 
   function openVoting(room) {
-    setPhase(room, 'voting', voteMs, finishVoting);
+    setPhase(room, 'voting', voteMs);
   }
 
   function startRound(room) {
@@ -175,7 +203,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     } else {
       room.result = { outcome: entries.length ? 'tie' : 'noVotes', player: null };
     }
-    if (!finishIfWon(room)) setPhase(room, 'results', resultsMs, startRound);
+    if (!finishIfWon(room)) setPhase(room, 'results', resultsMs);
     broadcast(room);
   }
 
@@ -183,6 +211,27 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     return room.phase === 'voting' && (
       Date.now() >= room.deadline || room.players.every(p => !p.isAlive || room.votes.has(p.id))
     );
+  }
+
+  function chooseVictim(room, player, targetId) {
+    if (room.phase !== 'night' || !eligibleTargets(room, player).includes(targetId)) return false;
+    const victim = room.players.find(p => p.id === targetId);
+    victim.isAlive = false;
+    room.killedPlayer = identity(victim);
+    if (!finishIfWon(room)) openVoting(room);
+    broadcast(room);
+    return true;
+  }
+
+  function castVote(room, player, targetId) {
+    if (room.phase !== 'voting' || !eligibleTargets(room, player).includes(targetId)) return false;
+    if (Date.now() < room.deadline) room.votes.set(player.id, targetId);
+    if (voteComplete(room)) finishVoting(room);
+    else {
+      broadcast(room);
+      scheduleBot(room);
+    }
+    return true;
   }
 
   function chooseHost(room) {
@@ -197,7 +246,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     player.isAlive = false;
     if (room.phase === 'waiting') room.players = room.players.filter(p => p !== player);
     if (!room.players.some(p => p.token)) {
-      clearTimeout(room.timer);
+      clearRoomTimers(room);
       rooms.delete(room.id);
       return;
     }
@@ -222,6 +271,11 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     socket.data.seat = { room, player };
     chooseHost(room);
     socket.emit('session', { roomId: room.id, token: player.token });
+    if (room.pausedAt != null) {
+      const remaining = room.deadline == null ? undefined : Math.max(0, room.deadline - room.pausedAt);
+      room.pausedAt = null;
+      setPhase(room, room.phase, remaining);
+    }
     if (!finishIfWon(room) && voteComplete(room)) finishVoting(room);
     else broadcast(room);
   }
@@ -312,47 +366,49 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       attach(socket, room, player);
     });
 
-    function start(roomId, phase) {
+    function start(roomId, phase, solo = false) {
       const seat = currentSeat(roomId);
       if (!seat) return;
       const { room, player } = seat;
       if (room.hostId !== player.id) return error('Only the host can start a game.');
       if (room.phase !== phase) return error('A new game cannot start in this phase.');
-      const connected = room.players.filter(p => p.socketId);
+      if (solo) {
+        if (room.players.length !== 1) return error('Solo practice needs a lobby with only you in it.');
+        room.solo = true;
+        for (const name of ['Marina', 'Rowan']) {
+          room.players.push({ id: uuidv4(), name, role: null, isAlive: true, isBot: true });
+        }
+      }
+      const connected = room.players.filter(p => p.socketId || p.isBot);
       if (phase === 'waiting' && connected.length < 3) return error('At least three connected players are required.');
       beginGame(room, connected);
     }
     socket.on('startGame', roomId => start(roomId, 'waiting'));
+    socket.on('startSolo', roomId => start(roomId, 'waiting', true));
     socket.on('rematch', roomId => start(roomId, 'gameover'));
+    socket.on('returnToLobby', roomId => {
+      const seat = currentSeat(roomId);
+      if (!seat) return;
+      const { room, player } = seat;
+      if (!room.solo || room.phase !== 'gameover' || room.hostId !== player.id) {
+        return error('Only the host of a finished solo game can reopen this lobby.');
+      }
+      room.solo = false;
+      beginGame(room, [player]);
+    });
 
     socket.on('mafiaKill', data => {
       const seat = currentSeat(data?.roomId);
       if (!seat) return;
       const { room, player } = seat;
-      if (room.phase !== 'night' || !eligibleTargets(room, player).includes(data.targetId)) {
-        return error('That night action is unavailable.');
-      }
-      const victim = room.players.find(p => p.id === data.targetId);
-      victim.isAlive = false;
-      room.killedPlayer = identity(victim);
-      if (!finishIfWon(room)) openVoting(room);
-      broadcast(room);
+      if (!chooseVictim(room, player, data.targetId)) error('That night action is unavailable.');
     });
 
     socket.on('vote', data => {
       const seat = currentSeat(data?.roomId);
       if (!seat) return;
       const { room, player } = seat;
-      if (room.phase !== 'voting' || !eligibleTargets(room, player).includes(data.targetId)) {
-        return error('That ballot is unavailable.');
-      }
-      if (Date.now() >= room.deadline) {
-        finishVoting(room);
-        return;
-      }
-      room.votes.set(player.id, data.targetId);
-      if (voteComplete(room)) finishVoting(room);
-      else broadcast(room);
+      if (!castVote(room, player, data.targetId)) error('That ballot is unavailable.');
     });
 
     socket.on('disconnect', () => {
@@ -362,6 +418,10 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       player.socketId = null;
       socket.data.seat = null;
       chooseHost(room);
+      if (room.solo) {
+        room.pausedAt = Date.now();
+        clearRoomTimers(room);
+      }
       player.reconnectTimer = setTimeout(() => expireSeat(room, player), reconnectMs);
       player.reconnectTimer.unref();
       broadcast(room);
@@ -370,7 +430,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
 
   server.on('close', () => {
     for (const room of rooms.values()) {
-      clearTimeout(room.timer);
+      clearRoomTimers(room);
       for (const player of room.players) clearTimeout(player.reconnectTimer);
     }
     rooms.clear();

@@ -17,7 +17,7 @@ function HomeForm({ invitedRoom, enabled, send }) {
     else send('createRoom', name.trim());
   }
   return <section className="panel entry">
-    <div className="eyebrow">Multiplayer lobby</div>
+    <div className="eyebrow">Game lobby</div>
     <h2>Enter the village.</h2>
     <div className="tabs" role="group" aria-label="Room options">
       <button type="button" aria-pressed={!joining} onClick={() => setMode('create')}>Create Room</button>
@@ -39,6 +39,7 @@ function HomeForm({ invitedRoom, enabled, send }) {
         {joining ? 'Join Game' : 'Create New Room'}
       </button>
     </form>
+    {!joining && <p className="help">Playing alone? Create a room, then choose Play Solo.</p>}
   </section>;
 }
 
@@ -47,6 +48,7 @@ function Rules({ close }) {
     <div className="dialog-body">
       <div className="eyebrow">How to play</div><h2>Game rules</h2>
       <dl className="rules">
+        <dt>Solo play</dt><dd>Create a room and choose Play Solo to play with two computer players. They cast their own votes and take their night actions automatically.</dd>
         <dt>Private roles</dt><dd>Everyone receives a private Mafia or Villager assignment. Keep yours to yourself.</dd>
         <dt>First round</dt><dd>With three players, everyone discusses and votes before the first night. With four or more, the game starts at night.</dd>
         <dt>Night</dt><dd>The Mafia choose a living player. The first valid choice ends the night.</dd>
@@ -102,8 +104,9 @@ function Roster({ state }) {
       <span className="player-name">{player.name}{player.id === state.playerId && <small> (you)</small>}</span>
       <span className="tags">
         {player.id === state.hostId && <span>Host</span>}
+        {player.isBot && <span>Computer</span>}
         {!player.isAlive && <span>Eliminated</span>}
-        {!player.connected && <span>Offline</span>}
+        {!player.isBot && !player.connected && <span>Offline</span>}
       </span>
     </li>)}</ul>
   </section>;
@@ -131,12 +134,18 @@ function outcome(result) {
 function Lobby({ state, enabled, send }) {
   const host = state.hostId === state.playerId;
   const connected = state.players.filter(p => p.connected).length;
+  const canPlaySolo = host && state.players.length === 1 && connected === 1;
   return <>
     <div className="eyebrow">Room code</div><p className="room-code">{state.roomId}</p>
     <Invite roomId={state.roomId} lanHosts={state.inviteHosts} />
-    {host && <button type="button" className="action arrow" disabled={!enabled || connected < 3}
+    {canPlaySolo && <>
+      <button type="button" className="action arrow" disabled={!enabled}
+        onClick={() => send('startSolo', state.roomId)}>Play Solo</button>
+      <p className="help">Play Solo adds two computer players. To play with friends, share the invite above.</p>
+    </>}
+    {host && !canPlaySolo && <button type="button" className="action arrow" disabled={!enabled || connected < 3}
       onClick={() => send('startGame', state.roomId)}>Start Game</button>}
-    {(connected < 3 || !host) && <p className="help">{connected < 3 ? 'At least 3 connected players are needed.' : 'Waiting for the host to start.'}</p>}
+    {!canPlaySolo && (connected < 3 || !host) && <p className="help">{connected < 3 ? 'At least 3 connected players are needed.' : 'Waiting for the host to start.'}</p>}
   </>;
 }
 
@@ -146,13 +155,13 @@ function Actions({ state, enabled, send, onRole }) {
   const night = phase === 'night';
   const targets = players.filter(player => state.eligibleTargets.includes(player.id));
   return <>
-    <div className="action-header"><span className="eyebrow">Round {state.round}</span>
+    <div className="action-header"><span className="eyebrow">{state.solo && 'Solo · '}Round {state.round}</span>
       <button type="button" className="small-button" onClick={onRole}>View my role</button></div>
     {!alive && <p className="spectator" role="status"><strong>Spectating</strong> · You were eliminated.</p>}
     {phase === 'results' ? <><h2>The verdict</h2><p>{outcome(state.result)}</p><p className="help">The next round starts shortly.</p></>
       : <>
         <h2>{night ? (targets.length ? 'Choose a victim' : 'Night watch') : 'Cast your vote'}</h2>
-        {night && !targets.length && <p>The village is waiting for a night action.</p>}
+        {night && !targets.length && <p>{state.solo ? 'The computer player is choosing a victim.' : 'The village is waiting for a night action.'}</p>}
         {!night && <div className="ballot-time"><span>Ballot closes in</span>
           {state.deadline && <Countdown key={state.deadline} deadline={state.deadline} />}</div>}
         {alive && targets.length > 0 && <div className="targets">
@@ -175,9 +184,12 @@ function RoomPanel({ state, enabled, send, onRole }) {
       {state.phase === 'waiting' ? <Lobby state={state} enabled={enabled} send={send} />
         : state.phase === 'gameover' ? <>
           <div className="eyebrow">Game over</div><h2>Play again?</h2>
-          {state.hostId === state.playerId ? <button className="action arrow" type="button" disabled={!enabled}
-            onClick={() => send('rematch', state.roomId)}>{enough ? 'Rematch' : 'Reopen lobby'}</button>
-            : <p>Waiting for the host to start the next game.</p>}
+          {state.hostId === state.playerId ? <>
+            <button className="action arrow" type="button" disabled={!enabled}
+              onClick={() => send('rematch', state.roomId)}>{state.solo ? 'Play Solo Again' : enough ? 'Rematch' : 'Reopen lobby'}</button>
+            {state.solo && <button className="small-button" type="button" disabled={!enabled}
+              onClick={() => send('returnToLobby', state.roomId)}>Back to lobby</button>}
+          </> : <p>Waiting for the host to start the next game.</p>}
         </> : <Actions state={state} enabled={enabled} send={send} onRole={onRole} />}
     </div>
     <Roster state={state} />
@@ -193,7 +205,8 @@ function FilmCaption({ state }) {
   const captions = {
     waiting: ['Gathering at the harbor', 'Game Lobby', 'Invite your friends to take a seat.'],
     night: ['After dark', 'Night', 'The village waits for morning.'],
-    voting: ['Daybreak', 'Voting', state.killedPlayer ? state.killedPlayer.name + ' was killed last night.' : 'Discuss your suspicions before the ballot closes.'],
+    voting: ['Daybreak', 'Voting', state.killedPlayer ? state.killedPlayer.name + ' was killed last night.'
+      : state.solo ? 'Cast your vote. The computer players will cast theirs automatically.' : 'Discuss your suspicions before the ballot closes.'],
     results: ['The count is in', 'Voting results', outcome(state.result)],
     gameover: ['Game over', state.winner === 'mafia' ? 'Mafia win!' : 'Villagers win!',
       outcome(state.result) || (state.killedPlayer ? state.killedPlayer.name + ' was killed last night.' : 'The game has ended.')]
@@ -236,9 +249,9 @@ export default function App() {
       <aside>{state ? <RoomPanel state={state} enabled={ready} send={send} onRole={() => setOverlay('role')} />
         : <HomeForm enabled={ready && !entering} send={send} invitedRoom={invitedRoom} />}</aside>
     </div>
-    {!state && <div className="game-facts"><span>3+ players</span><i /><span>Private roles</span><i /><span>90-second ballots</span></div>}
+    {!state && <div className="game-facts"><span>Solo or multiplayer</span><i /><span>Private roles</span><i /><span>90-second ballots</span></div>}
     </div>
     {overlay === 'rules' && <Rules close={() => setOverlay(null)} />}
-    {overlay === 'role' && role && <RoleReveal role={role} motion={motion} onClose={() => setOverlay(null)} />}
+    {overlay === 'role' && role && <RoleReveal role={role} solo={state.solo} motion={motion} onClose={() => setOverlay(null)} />}
   </main>;
 }
