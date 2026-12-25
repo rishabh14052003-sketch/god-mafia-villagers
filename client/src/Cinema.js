@@ -86,9 +86,13 @@ export function Dialog({ label, onClose, children, className = '' }) {
   </div>;
 }
 
-export function RoleReveal({ role, motion, onClose }) {
+export function RoleReveal({ role, solo, motion, onClose }) {
   const [revealed, setRevealed] = useState(false);
   const mafia = role === 'mafia';
+  const mafiaTip = solo ? 'Vote during the day. If night falls, choose a Villager to eliminate.'
+    : 'Choose another player at night. Other Mafia are hidden, so your choice can hit a teammate.';
+  const villagerTip = solo ? 'Watch the votes and choose the computer player you suspect is Mafia.'
+    : 'Listen to the village and vote for the player you suspect.';
   return <Dialog label="Your role" onClose={onClose} className="role-reveal">
     <Film scene={revealed && mafia ? 'storm' : 'night'} paused={motion.paused} />
     {revealed && <img className={'portrait ' + role} src={(process.env.PUBLIC_URL || '') + '/scenes/' + role + '-card.jpg'} alt="" />}
@@ -99,8 +103,7 @@ export function RoleReveal({ role, motion, onClose }) {
       <div className="eyebrow">Private assignment</div>
       <h2>{revealed ? (mafia ? 'Mafia' : 'Villager') : 'Your role'}</h2>
       <p>{!revealed ? 'Open your assignment when only you can see the screen.'
-        : mafia ? 'Choose another player at night. Other Mafia are hidden, so your choice can hit a teammate.'
-          : 'Listen to the village and vote for the player you suspect.'}</p>
+        : mafia ? mafiaTip : villagerTip}</p>
       <button type="button" className="action" onClick={revealed ? onClose : () => setRevealed(true)}>
         {revealed ? 'Enter game' : 'Reveal my role'}
       </button>

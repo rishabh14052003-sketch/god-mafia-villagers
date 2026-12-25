@@ -90,6 +90,50 @@ test('a guest can open Join, enter a code, and reach the lobby without host cont
   act(() => socket.receive('state', lobby));
   expect(container.textContent).toContain('Game Lobby');
   expect(button('Start Game')).toBeUndefined();
+  expect(button('Play Solo')).toBeUndefined();
+});
+
+test('a lone host can start solo from a new room, and another reserved seat keeps it multiplayer', () => {
+  const socket = mount();
+  expect(container.textContent).toContain('Create a room, then choose Play Solo');
+  type(input('Player name'), 'Ada');
+  act(() => button('Create New Room').click());
+  expect(socket.emit).toHaveBeenCalledWith('createRoom', 'Ada');
+  const hosting = { ...lobby, playerId: 'host' };
+  act(() => socket.receive('state', { ...hosting, players: [players[0]] }));
+  expect(container.textContent).toContain('two computer players');
+  act(() => button('Play Solo').click());
+  expect(socket.emit).toHaveBeenCalledWith('startSolo', 'ABC123');
+  act(() => socket.receive('state', { ...hosting, players: [players[0], { ...players[1], connected: false }] }));
+  expect(button('Play Solo')).toBeUndefined();
+  expect(button('Start Game').disabled).toBe(true);
+  act(() => socket.receive('state', hosting));
+  act(() => button('Start Game').click());
+  expect(socket.emit).toHaveBeenCalledWith('startGame', 'ABC123');
+});
+
+test('a solo player can identify the computers, vote and request another solo game', () => {
+  const socket = mount();
+  const solo = {
+    ...lobby, solo: true, phase: 'voting', round: 1, role: 'villager', playerId: 'host',
+    players: players.map(p => p.id === 'host' ? p : { ...p, isBot: true, connected: false }),
+    eligibleTargets: players.map(p => p.id),
+  };
+  act(() => socket.receive('state', solo));
+  act(() => button('Reveal my role').click());
+  expect(container.querySelector('[role="dialog"]').textContent).toContain('computer player');
+  act(() => button('Enter game').click());
+  const computerRows = [...container.querySelectorAll('.roster li')].filter(row => row.textContent.includes('Computer'));
+  expect(computerRows).toHaveLength(2);
+  for (const row of computerRows) expect(row.textContent).not.toMatch(/offline|mafia|villager/i);
+  expect(container.textContent).toContain('Solo · Round 1');
+  act(() => container.querySelectorAll('button.target')[1].click());
+  expect(socket.emit).toHaveBeenCalledWith('vote', { roomId: 'ABC123', targetId: 'guest' });
+  act(() => socket.receive('state', { ...solo, phase: 'gameover', winner: 'villagers' }));
+  act(() => button('Play Solo Again').click());
+  expect(socket.emit).toHaveBeenCalledWith('rematch', 'ABC123');
+  act(() => button('Back to lobby').click());
+  expect(socket.emit).toHaveBeenCalledWith('returnToLobby', 'ABC123');
 });
 
 test('an invite prefills the code and a refresh resumes the saved seat', () => {
