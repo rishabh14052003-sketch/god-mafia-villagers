@@ -17,6 +17,8 @@ Each player gets a sealed private assignment. Select **Reveal my role** when onl
 - **31+ players**: Mafia = floor(players/10), rest Villagers
 
 ### Gameplay
+With exactly three players, the game opens during the day. All three players discuss their suspicions and vote before the Mafia can choose a night victim. If the opening vote is tied or nobody votes, all three continue to the first night. Games with four or more players start at night.
+
 1. **Night Phase**: Each living Mafia player can choose any other living player. The first valid choice settles the night. Other Mafia are hidden, so a choice can eliminate a teammate.
 2. **Voting Phase**: Living players have up to 90 seconds to vote for a living suspect. Voting closes early when everyone eligible has voted.
 3. **Elimination**: The player with the most votes is eliminated. A tie or an empty ballot eliminates nobody. Everyone sees the result before the next round.
@@ -93,6 +95,7 @@ npm run client
 3. **Start the Game**:
    - Wait for at least 3 players
    - The host (initially the room creator) clicks "Start Game"
+   - Check your private role. With three players, discuss and vote first. With four or more, the Mafia act first at night.
 
 4. **Game Phases**:
    - **Night**: Mafia select a victim. Villagers wait for morning.

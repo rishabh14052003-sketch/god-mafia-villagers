@@ -70,9 +70,9 @@ async function setup(t, options) {
   return { lobby, open };
 }
 
-async function start(players) {
+async function start(players, openingPhase = 'night') {
   players[0].socket.emit('startGame', players[0].session.roomId);
-  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'night')));
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === openingPhase)));
 }
 
 function pick(seat, action, targetId) {
@@ -131,28 +131,60 @@ test('the host needs three players to start and guests cannot start the game', a
   guest.socket.emit('startGame', roomId);
   await waitFor(guest, 'roomError');
   assert.equal(guest.state.phase, 'waiting');
-  await start([host, guest, third]);
+  await start([host, guest, third], 'voting');
 });
 
-test('parity after a night action ends the game; host rematch deals to the same seats', async t => {
+test('three players can vote out the Mafia on day one and rematch with another opening vote', async t => {
   const { lobby } = await setup(t);
   const players = await lobby(3);
   const host = players[0];
-  await start(players);
-  const mafia = players.find(p => p.state.role === 'mafia');
-  pick(mafia, 'mafiaKill', mafia.state.eligibleTargets[0]);
-  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'gameover')));
+  await start(players, 'voting');
   const ids = host.state.players.map(p => p.id).sort();
-  assert.equal(host.state.winner, 'mafia');
+  for (const { state } of players) {
+    assert.equal(state.round, 1);
+    assert.equal(state.killedPlayer, null);
+    assert.ok(state.deadline > Date.now());
+    assert.deepEqual([...state.eligibleTargets].sort(), ids);
+    assert.ok(state.players.every(p => p.isAlive));
+    assertPublicFields(state);
+  }
+  const mafia = players.find(p => p.state.role === 'mafia');
+  const villager = players.find(p => p.state.role === 'villager');
+  for (const seat of players) {
+    pick(seat, 'vote', seat === mafia ? villager.state.playerId : mafia.state.playerId);
+  }
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'gameover')));
+  assert.equal(host.state.winner, 'villagers');
   assert.deepEqual(players.map(p => p.state.role).sort(), ['mafia', 'villager', 'villager']);
   for (const seat of players) assertPublicFields(seat.state);
   host.socket.emit('rematch', host.session.roomId);
-  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'night')));
+  await Promise.all(players.map(seat => waitFor(seat, 'state', s => s.phase === 'voting')));
   assert.equal(host.state.round, 1);
   assert.deepEqual(host.state.players.map(p => p.id).sort(), ids);
   assert.ok(host.state.players.every(p => p.isAlive));
   assert.equal(host.state.winner, null);
+  assert.deepEqual(host.state.voteCounts, {});
   assert.deepEqual(players.map(p => p.state.role).sort(), ['mafia', 'villager', 'villager']);
+  const suspect = players.find(p => p.state.role === 'villager');
+  for (const seat of players) pick(seat, 'vote', suspect.state.playerId);
+  const final = await waitFor(host, 'state', s => s.phase === 'gameover');
+  assert.equal(final.winner, 'mafia');
+});
+
+test('a tied three-player opening vote leads to a normal Mafia night and a win at parity', async t => {
+  const { lobby } = await setup(t, { resultsMs: 100 });
+  const players = await lobby(3);
+  await start(players, 'voting');
+  const mafia = players.find(p => p.state.role === 'mafia');
+  players.forEach((seat, i) => pick(seat, 'vote', players[(i + 1) % players.length].state.playerId));
+  const tied = await waitFor(mafia, 'state', s => s.phase === 'results');
+  assert.equal(tied.result.outcome, 'tie');
+  assert.ok(tied.players.every(p => p.isAlive));
+  const night = await waitFor(mafia, 'state', s => s.phase === 'night');
+  assert.deepEqual(night.eligibleTargets.sort(), players.filter(p => p !== mafia).map(p => p.state.playerId).sort());
+  pick(mafia, 'mafiaKill', night.eligibleTargets[0]);
+  const final = await waitFor(mafia, 'state', s => s.phase === 'gameover');
+  assert.equal(final.winner, 'mafia');
 });
 
 test('two Mafia resolve one night, keep roles private, and play on if one Mafia is eliminated', async t => {
@@ -283,5 +315,5 @@ test('voting out the final Mafia ends the game, and a small rematch reopens the 
   const replacement = await open();
   replacement.socket.emit('joinRoom', { roomId: host.session.roomId, playerName: 'New guest' });
   await waitFor(host, 'state', s => s.players.length === 3);
-  await start([host, players[1], replacement]);
+  await start([host, players[1], replacement], 'voting');
 });

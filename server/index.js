@@ -135,12 +135,17 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     }
   }
 
-  function nextNight(room) {
+  function openVoting(room) {
+    setPhase(room, 'voting', voteMs, finishVoting);
+  }
+
+  function startRound(room) {
     room.round++;
     room.votes.clear();
     room.killedPlayer = null;
     room.result = null;
-    setPhase(room, 'night');
+    if (room.round === 1 && room.players.length === 3) openVoting(room);
+    else setPhase(room, 'night');
     broadcast(room);
   }
 
@@ -170,7 +175,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
     } else {
       room.result = { outcome: entries.length ? 'tie' : 'noVotes', player: null };
     }
-    if (!finishIfWon(room)) setPhase(room, 'results', resultsMs, nextNight);
+    if (!finishIfWon(room)) setPhase(room, 'results', resultsMs, startRound);
     broadcast(room);
   }
 
@@ -247,7 +252,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       broadcast(room);
     } else {
       dealRoles(connected);
-      nextNight(room);
+      startRound(room);
     }
   }
 
@@ -330,7 +335,7 @@ function createGameServer({ voteMs = 90000, resultsMs = 5000, reconnectMs = 3000
       const victim = room.players.find(p => p.id === data.targetId);
       victim.isAlive = false;
       room.killedPlayer = identity(victim);
-      if (!finishIfWon(room)) setPhase(room, 'voting', voteMs, finishVoting);
+      if (!finishIfWon(room)) openVoting(room);
       broadcast(room);
     });
 
