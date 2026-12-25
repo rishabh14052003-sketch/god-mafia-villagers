@@ -1,6 +1,6 @@
 # Lampwick Harbor · Mafia & Villagers
 
-A multiplayer social deduction game set in a harbor village. At night, the Mafia choose a victim. At daybreak, the surviving players vote on who they suspect.
+Play Mafia with friends or join two computer players for a solo match in a harbor village. At night, the Mafia choose a victim. During the day, the surviving players vote on who they suspect.
 
 ## Game Rules
 
@@ -93,8 +93,8 @@ npm run client
    - Enter your name and select **Join Game**.
 
 3. **Start the Game**:
-   - Wait for at least 3 players
-   - The host (initially the room creator) clicks "Start Game"
+   - To play solo, create a room and select **Play Solo** while you are the only player. Two computer players join you, and all three receive private roles. The computer players cast their own votes and choose a night victim if they are Mafia.
+   - To play with friends, wait for at least three players to connect, then have the host select **Start Game**.
    - Check your private role. With three players, discuss and vote first. With four or more, the Mafia act first at night.
 
 4. **Game Phases**:
@@ -107,7 +107,7 @@ npm run client
    - Refresh the same tab or reconnect within 30 seconds to reclaim your seat and role. An expired seat is forfeited. Rooms are held in memory and last for the lifetime of the server process.
    - If the host disconnects, a connected player takes over. Eliminated players can follow voting and results as spectators.
 6. **Play again**:
-   - At game over, the host can choose **Rematch** to deal new roles to the connected players in the same room. With fewer than three connected, **Reopen lobby** allows new players to join.
+   - After a solo match, choose **Play Solo Again** for a rematch or **Back to lobby** to invite friends. In multiplayer, the host can choose **Rematch** to deal new roles to the connected players. With fewer than three connected, **Reopen lobby** allows new players to join.
 
 ## Technology Stack
 
@@ -127,7 +127,7 @@ npm run client
 
 ## Notes
 
-- Minimum 3 players required to start
+- Solo requires one connected player. Multiplayer requires at least three.
 - Game works best with 5-15 players
 - All communication is real-time via WebSocket
 - Room IDs are 6-character uppercase strings
