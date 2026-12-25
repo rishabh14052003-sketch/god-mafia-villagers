@@ -121,6 +121,7 @@ test('an eliminated player receives phase updates without action buttons', () =>
   const socket = mount();
   const spectator = {
     ...lobby, phase: 'voting', role: 'villager', round: 1,
+    killedPlayer: { id: 'guest', name: 'Bea' },
     players: players.map(player => ({ ...player, isAlive: player.id !== 'guest' })),
     deadline: Date.now() + 90000,
   };
@@ -135,10 +136,12 @@ test('an eliminated player receives phase updates without action buttons', () =>
 
 test.each(['Mafia', 'Villager'])('%s receives a sealed card that can be revealed and concealed', role => {
   const socket = mount();
-  act(() => socket.receive('state', {
-    ...lobby, round: 1, phase: 'night', role: role.toLowerCase(),
-    eligibleTargets: role === 'Mafia' ? ['host', 'third'] : [],
-  }));
+  const seated = [...players, { id: 'fourth', name: 'Dev', isAlive: true, connected: true }];
+  const opening = {
+    ...lobby, players: seated, round: 1, phase: 'night', role: role.toLowerCase(),
+    eligibleTargets: role === 'Mafia' ? ['host', 'third', 'fourth'] : [],
+  };
+  act(() => socket.receive('state', opening));
   const card = () => container.querySelector('[role="dialog"][aria-label="Your role"]');
   expect(card().textContent).not.toMatch(/mafia|villager/i);
   act(() => button('Reveal my role').click());
@@ -150,6 +153,28 @@ test.each(['Mafia', 'Villager'])('%s receives a sealed card that can be revealed
   expect(card().textContent).not.toMatch(/mafia|villager/i);
   act(() => button('Skip reveal').click());
   expect(card()).toBeNull();
+  act(() => socket.receive('state', {
+    ...opening, phase: 'voting', killedPlayer: { id: 'host', name: 'Ada' },
+  }));
+  expect(card()).toBeNull();
+});
+
+test('a three-player opening ballot shows a sealed role once and accepts a vote', () => {
+  const socket = mount();
+  const ballot = {
+    ...lobby, phase: 'voting', round: 1, role: 'villager',
+    eligibleTargets: players.map(p => p.id), deadline: Date.now() + 90000,
+  };
+  act(() => socket.receive('state', ballot));
+  const card = container.querySelector('[role="dialog"][aria-label="Your role"]');
+  expect(card.textContent).not.toMatch(/mafia|villager/i);
+  act(() => button('Reveal my role').click());
+  expect(card.querySelector('h2').textContent).toBe('Villager');
+  act(() => button('Enter game').click());
+  act(() => socket.receive('state', { ...ballot, voteCounts: { third: 1 } }));
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  act(() => container.querySelector('button.target').click());
+  expect(socket.emit).toHaveBeenCalledWith('vote', { roomId: 'ABC123', targetId: 'host' });
 });
 
 test('the roster and elimination report do not identify individual roles, including after game over', () => {

@@ -48,6 +48,7 @@ function Rules({ close }) {
       <div className="eyebrow">How to play</div><h2>Game rules</h2>
       <dl className="rules">
         <dt>Private roles</dt><dd>Everyone receives a private Mafia or Villager assignment. Keep yours to yourself.</dd>
+        <dt>First round</dt><dd>With three players, everyone discusses and votes before the first night. With four or more, the game starts at night.</dd>
         <dt>Night</dt><dd>The Mafia choose a living player. The first valid choice ends the night.</dd>
         <dt>Voting</dt><dd>Discuss your suspicions. Living players have 90 seconds to vote. A tied or empty ballot eliminates nobody.</dd>
         <dt>Winning</dt><dd>Villagers win when all Mafia are gone. Mafia win when they equal or outnumber the other living players.</dd>
@@ -209,10 +210,11 @@ export default function App() {
   const phase = state?.phase || 'home';
   const round = state?.round;
   const role = state?.role;
+  const openingBallot = phase === 'voting' && round === 1 && state.players.length === 3 && !state.killedPlayer;
   useLayoutEffect(() => {
-    if (phase === 'night' && round === 1 && role) setOverlay('role');
+    if (role && ((phase === 'night' && round === 1) || openingBallot)) setOverlay('role');
     else if (phase === 'home' || phase === 'waiting' || phase === 'gameover') setOverlay(current => current === 'role' ? null : current);
-  }, [phase, round, role]);
+  }, [phase, round, role, openingBallot]);
   const scene = phase === 'results' && state.result?.outcome === 'eliminated' ? 'departure'
     : phase === 'gameover' && state.winner === 'mafia' ? 'storm'
     : ['voting', 'results', 'gameover'].includes(phase) ? 'dawn' : 'night';
